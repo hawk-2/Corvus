@@ -3,7 +3,7 @@ use serde::Deserialize;
 use crate::{
     blackbaud::models::{
         Context,
-        classroom::ClassroomData,
+        classroom::{AssignmentDetail, ClassroomData},
         extras::{AcademicData, FileRow, GradeRow},
     },
     error::{Error, Result},
@@ -19,6 +19,10 @@ pub trait Upstream: Send + Sync {
 
     async fn classroom(&self) -> Result<ClassroomData> {
         Err(Error::Unsupported("Classroom data unavailable".into()))
+    }
+
+    async fn assignments(&self) -> Result<Vec<AssignmentDetail>> {
+        Ok(self.classroom().await?.assignments)
     }
 
     async fn grades(&self) -> Result<Vec<GradeRow>> {

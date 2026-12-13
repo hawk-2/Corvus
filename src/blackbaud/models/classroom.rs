@@ -135,3 +135,36 @@ pub struct ClassroomData {
     #[serde(default)]
     pub announcements: Vec<AnnouncementRow>,
 }
+
+/// Assignment list row from the section endpoint. Student grade and progress
+/// fields are deliberately excluded from the shared assignment mapping.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct SectionAssignmentRow {
+    #[serde(deserialize_with = "required_id")]
+    pub assignment_index_id: i64,
+    pub assignment_description: String,
+    pub assignment_type: Option<String>,
+    pub date_due: Option<String>,
+    #[serde(default, deserialize_with = "provider_flag")]
+    pub major: Option<bool>,
+}
+
+impl SectionAssignmentRow {
+    pub fn into_detail(self, section_id: i64) -> AssignmentDetail {
+        AssignmentDetail {
+            assignment_index_id: self.assignment_index_id,
+            assignment_id: None,
+            section_id,
+            short_description: self.assignment_description,
+            long_description: None,
+            assignment_type: self.assignment_type,
+            assignment_date: None,
+            due_date: self.date_due,
+            max_points: None,
+            major: self.major,
+            dropbox_ind: None,
+            download_items: Vec::new(),
+        }
+    }
+}

@@ -22,9 +22,8 @@ impl ClassroomRpc {
     async fn assignments(&self) -> Result<Vec<Assignment>, Status> {
         self.adapter
             .upstream
-            .classroom()
+            .assignments()
             .await?
-            .assignments
             .into_iter()
             .map(|row| {
                 classroom::assignment(&self.adapter.identity, row, self.adapter.config.timezone)

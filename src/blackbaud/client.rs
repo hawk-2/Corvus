@@ -50,6 +50,18 @@ impl BlackbaudClient {
         Ok(Self { http, base_url })
     }
 
+    #[cfg(test)]
+    pub(super) fn local_mock(base_url: Url) -> Self {
+        Self {
+            http: Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap(),
+            base_url,
+        }
+    }
+
     pub async fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, &str)]) -> Result<T> {
         let url = self
             .base_url

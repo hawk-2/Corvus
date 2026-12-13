@@ -168,3 +168,65 @@ impl SectionAssignmentRow {
         }
     }
 }
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct CenterAssignmentRow {
+    #[serde(default, deserialize_with = "optional_integer")]
+    pub assignment_index_id: Option<i64>,
+    #[serde(default, deserialize_with = "provider_flag")]
+    pub user_task_ind: Option<bool>,
+    pub date_due: Option<String>,
+    #[serde(default, deserialize_with = "optional_integer")]
+    pub assignment_status_type: Option<i64>,
+    #[serde(default, deserialize_with = "provider_flag")]
+    pub late_ind: Option<bool>,
+    #[serde(default, deserialize_with = "provider_flag")]
+    pub missing_ind: Option<bool>,
+    #[serde(default, deserialize_with = "provider_flag")]
+    pub exempt_ind: Option<bool>,
+    #[serde(default, deserialize_with = "provider_flag")]
+    pub incomplete_ind: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct AssignmentCenter {
+    #[serde(default)]
+    pub missing: Vec<CenterAssignmentRow>,
+    #[serde(default)]
+    pub overdue: Vec<CenterAssignmentRow>,
+    #[serde(default)]
+    pub due_today: Vec<CenterAssignmentRow>,
+    #[serde(default)]
+    pub due_tomorrow: Vec<CenterAssignmentRow>,
+    #[serde(default)]
+    pub due_this_week: Vec<CenterAssignmentRow>,
+    #[serde(default)]
+    pub due_next_week: Vec<CenterAssignmentRow>,
+    #[serde(default)]
+    pub due_after_next_week: Vec<CenterAssignmentRow>,
+    #[serde(default)]
+    pub past_this_week: Vec<CenterAssignmentRow>,
+    #[serde(default)]
+    pub past_last_week: Vec<CenterAssignmentRow>,
+    #[serde(default)]
+    pub past_before_last_week: Vec<CenterAssignmentRow>,
+}
+
+impl AssignmentCenter {
+    pub fn buckets(self) -> [(&'static str, Vec<CenterAssignmentRow>); 10] {
+        [
+            ("Missing", self.missing),
+            ("Overdue", self.overdue),
+            ("DueToday", self.due_today),
+            ("DueTomorrow", self.due_tomorrow),
+            ("DueThisWeek", self.due_this_week),
+            ("DueNextWeek", self.due_next_week),
+            ("DueAfterNextWeek", self.due_after_next_week),
+            ("PastThisWeek", self.past_this_week),
+            ("PastLastWeek", self.past_last_week),
+            ("PastBeforeLastWeek", self.past_before_last_week),
+        ]
+    }
+}

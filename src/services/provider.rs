@@ -23,6 +23,7 @@ enum Domain {
     Terms,
     Classroom,
     Assignments,
+    StudentAssignments,
     Grades,
     Files,
     Unsupported,
@@ -91,10 +92,10 @@ const SERVICES: &[(&str, &[Method])] = &[
             Method::unsupported("UpdateAssignment"),
             Method::unsupported("DeleteAssignment"),
             Method::unsupported("PublishAssignment"),
-            Method::read("GetStudentAssignment", Domain::Classroom, &[]),
+            Method::read("GetStudentAssignment", Domain::StudentAssignments, &[]),
             Method::read(
                 "ListStudentAssignments",
-                Domain::Classroom,
+                Domain::StudentAssignments,
                 &[
                     "student",
                     "section",
@@ -244,7 +245,9 @@ impl ProviderService for ProviderRpc {
                 let available = match domain {
                     Domain::Provider => true,
                     Domain::Context => fixture.is_some() || school_web,
-                    Domain::Assignments => fixture.is_some_and(|f| f.classroom) || school_web,
+                    Domain::Assignments | Domain::StudentAssignments => {
+                        fixture.is_some_and(|f| f.classroom) || school_web
+                    }
                     Domain::Academic => fixture.is_some_and(|f| f.academic),
                     Domain::Terms => fixture.is_some_and(|f| f.terms),
                     Domain::Classroom => fixture.is_some_and(|f| f.classroom),
@@ -275,7 +278,7 @@ impl ProviderService for ProviderRpc {
                     maximum_page_size: list.then_some(crate::pagination::MAX_PAGE_SIZE as u32),
                     limitation: (support == SupportLevel::Partial).then(|| {
                         if school_web {
-                            "Current Hunter session and visible assignment list fields".into()
+                            "Current Hunter session and visible student-scoped data".into()
                         } else {
                             "Synthetic fixture data only".into()
                         }

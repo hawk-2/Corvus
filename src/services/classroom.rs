@@ -35,7 +35,7 @@ impl ClassroomRpc {
     async fn student_assignments(
         &self,
     ) -> Result<Vec<(StudentAssignment, lmspec::common::v1::ResourceRef)>, Status> {
-        let data = self.adapter.upstream.classroom().await?;
+        let (assignments, student_details) = self.adapter.upstream.student_assignments().await?;
         let grades = match self.adapter.upstream.grades().await {
             Ok(rows) => rows,
             Err(crate::error::Error::Unsupported(_)) => Vec::new(),
@@ -46,12 +46,11 @@ impl ClassroomRpc {
             .filter(|row| crate::mapping::assessment::grade(&self.adapter.identity, row).is_some())
             .map(|row| (row.assignment_index_id, row.student_id))
             .collect();
-        let assignments: std::collections::HashMap<_, _> = data
-            .assignments
+        let assignments: std::collections::HashMap<_, _> = assignments
             .iter()
             .map(|row| (row.assignment_index_id, row))
             .collect();
-        data.student_details
+        student_details
             .iter()
             .map(|row| {
                 let assignment = assignments.get(&row.assignment_index_id).ok_or_else(|| {

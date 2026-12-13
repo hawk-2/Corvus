@@ -3,7 +3,9 @@ use serde::Deserialize;
 use crate::{
     blackbaud::models::{
         Context,
-        classroom::{AssignmentDetail, ClassroomData, StudentDetail},
+        classroom::{
+            AnnouncementRow, AssignmentDetail, ClassroomData, StudentDetail, TopicItem, TopicRow,
+        },
         extras::{AcademicData, FileRow, GradeRow, MarkingPeriod},
     },
     error::{Error, Result},
@@ -35,6 +37,18 @@ pub trait Upstream: Send + Sync {
     async fn student_assignments(&self) -> Result<(Vec<AssignmentDetail>, Vec<StudentDetail>)> {
         let data = self.classroom().await?;
         Ok((data.assignments, data.student_details))
+    }
+
+    async fn topics(&self) -> Result<Vec<TopicRow>> {
+        Ok(self.classroom().await?.topics)
+    }
+
+    async fn topic_items(&self) -> Result<Vec<TopicItem>> {
+        Ok(self.classroom().await?.topic_items)
+    }
+
+    async fn announcements(&self) -> Result<Vec<AnnouncementRow>> {
+        Ok(self.classroom().await?.announcements)
     }
 
     async fn grades(&self) -> Result<Vec<GradeRow>> {

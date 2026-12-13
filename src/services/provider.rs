@@ -24,6 +24,7 @@ enum Domain {
     Classroom,
     Assignments,
     StudentAssignments,
+    SectionContent,
     Grades,
     Files,
     Unsupported,
@@ -116,13 +117,13 @@ const SERVICES: &[(&str, &[Method])] = &[
             Method::unsupported("UpdateSubmission"),
             Method::unsupported("SubmitSubmission"),
             Method::unsupported("WithdrawSubmission"),
-            Method::read("ListTopics", Domain::Classroom, &["section", "parent"]),
+            Method::read("ListTopics", Domain::SectionContent, &["section", "parent"]),
             Method::read(
                 "ListMaterials",
-                Domain::Classroom,
+                Domain::SectionContent,
                 &["section", "topic", "kinds"],
             ),
-            Method::read("ListAnnouncements", Domain::Classroom, &["section"]),
+            Method::read("ListAnnouncements", Domain::SectionContent, &["section"]),
             Method::unsupported("ListDiscussions"),
             Method::unsupported("ListDiscussionPosts"),
             Method::unsupported("CreateDiscussionPost"),
@@ -245,7 +246,7 @@ impl ProviderService for ProviderRpc {
                 let available = match domain {
                     Domain::Provider => true,
                     Domain::Context => fixture.is_some() || school_web,
-                    Domain::Assignments | Domain::StudentAssignments => {
+                    Domain::Assignments | Domain::StudentAssignments | Domain::SectionContent => {
                         fixture.is_some_and(|f| f.classroom) || school_web
                     }
                     Domain::Academic => fixture.is_some_and(|f| f.academic),
@@ -274,7 +275,14 @@ impl ProviderService for ProviderRpc {
                     supported_filters: list.then(|| prost_types::FieldMask {
                         paths: declaration
                             .into_iter()
-                            .flat_map(|m| m.filters.iter().map(|s| (*s).to_owned()))
+                            .flat_map(|m| {
+                                m.filters
+                                    .iter()
+                                    .filter(move |s| {
+                                        !(school_web && m.name == "ListTopics" && **s == "parent")
+                                    })
+                                    .map(|s| (*s).to_owned())
+                            })
                             .collect(),
                     }),
                     maximum_page_size: list.then_some(crate::pagination::MAX_PAGE_SIZE as u32),

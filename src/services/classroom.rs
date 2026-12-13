@@ -94,26 +94,21 @@ impl ClassroomRpc {
     async fn topics(&self) -> Result<Vec<Topic>, Status> {
         self.adapter
             .upstream
-            .classroom()
+            .topics()
             .await?
-            .topics
             .into_iter()
             .map(|row| classroom::topic(&self.adapter.identity, row).map_err(Status::from))
             .collect()
     }
 
     async fn materials(&self) -> Result<Vec<Material>, Status> {
-        let data = self.adapter.upstream.classroom().await?;
-        let files = if data
-            .topic_items
-            .iter()
-            .any(|item| item.download_id.is_some())
-        {
+        let items = self.adapter.upstream.topic_items().await?;
+        let files = if items.iter().any(|item| item.download_id.is_some()) {
             self.adapter.upstream.files().await?
         } else {
             Vec::new()
         };
-        data.topic_items
+        items
             .into_iter()
             .map(|row| {
                 let file = row
@@ -134,9 +129,8 @@ impl ClassroomRpc {
         Ok(self
             .adapter
             .upstream
-            .classroom()
+            .announcements()
             .await?
-            .announcements
             .into_iter()
             .map(|row| {
                 classroom::announcement(&self.adapter.identity, row, self.adapter.config.timezone)
@@ -353,6 +347,11 @@ impl ClassroomService for ClassroomRpc {
     ) -> Result<Response<ListTopicsResponse>, Status> {
         let mut query = request.into_inner();
         validate(&self.adapter, query.section.as_ref(), Kind::Section)?;
+        if self.adapter.upstream.school_web() && query.parent.is_some() {
+            return Err(Status::invalid_argument(
+                "Parent filter unavailable for live topics",
+            ));
+        }
         validate(&self.adapter, query.parent.as_ref(), Kind::Topic)?;
         let mut items = self.topics().await?;
         items.retain(|item| {

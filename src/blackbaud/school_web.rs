@@ -6,8 +6,9 @@ use crate::{
         models::{
             Context,
             classroom::{
-                AssignmentCenter, AssignmentDetail, AssignmentGrade, SectionAssignmentRow,
-                StudentDetail,
+                AnnouncementRow, AssignmentCenter, AssignmentDetail, AssignmentGrade,
+                SchoolAnnouncement, SchoolTopicItem, SchoolTopicRow, SectionAssignmentRow,
+                StudentDetail, TopicItem, TopicRow,
             },
             extras::{GradeRow, GradebookAssignment, GradebookPeriod, MarkingPeriod},
         },
@@ -99,11 +100,93 @@ impl Upstream for SchoolWebUpstream {
                             "Duplicate gradebook assignment index".into(),
                         ));
                     }
-                    grades.push(row.with_context(student_id, section));
+                    let mut grade = row.with_context(student_id, section);
+                    grade.comment = grade.comment.map(|comment| safe_html(&comment));
+                    grades.push(grade);
                 }
             }
         }
         Ok(grades)
+    }
+
+    async fn topics(&self) -> Result<Vec<TopicRow>> {
+        let context = self.context().await?;
+        let mut topics = Vec::new();
+        for section_id in Self::lead_sections(&context) {
+            topics.extend(
+                self.section_topics(section_id)
+                    .await?
+                    .into_iter()
+                    .map(|row| TopicRow {
+                        topic_id: row.topic_id,
+                        topic_index_id: row.topic_index_id,
+                        section_id,
+                        name: safe_title(&row.name),
+                        publish_date: row.publish_date,
+                        parent_topic_index_id: None,
+                    }),
+            );
+        }
+        Ok(topics)
+    }
+
+    async fn topic_items(&self) -> Result<Vec<TopicItem>> {
+        let mut items = Vec::new();
+        for topic in self.topics().await? {
+            let index = topic.topic_index_id.to_string();
+            let rows: Vec<SchoolTopicItem> = self
+                .client
+                .get(
+                    &format!("/api/datadirect/topiccontentget/{}/", topic.topic_id),
+                    &[("format", "json"), ("index_id", &index), ("id", &index)],
+                )
+                .await?;
+            items.extend(rows.into_iter().filter_map(|row| {
+                let content_id = row.content_index_id.filter(|id| *id > 0)?;
+                Some(TopicItem {
+                    content_id,
+                    topic_scoped_identity: true,
+                    section_id: topic.section_id,
+                    topic_index_id: topic.topic_index_id,
+                    short_description: row.short_description.map(|value| safe_title(&value)),
+                    headline: row.headline.map(|value| safe_title(&value)),
+                    long_description: row.long_description.map(|value| safe_html(&value)),
+                    url: None,
+                    download_id: None,
+                })
+            }));
+        }
+        Ok(items)
+    }
+
+    async fn announcements(&self) -> Result<Vec<AnnouncementRow>> {
+        let context = self.context().await?;
+        let mut announcements = Vec::new();
+        for section_id in Self::lead_sections(&context) {
+            let rows: Vec<SchoolAnnouncement> = self
+                .client
+                .get(
+                    &format!("/api/announcement/forsection/{section_id}/"),
+                    &[
+                        ("format", "json"),
+                        ("editMode", "false"),
+                        ("active", "true"),
+                        ("future", "false"),
+                        ("expired", "false"),
+                        ("contextLabelId", "2"),
+                    ],
+                )
+                .await?;
+            announcements.extend(rows.into_iter().map(|row| AnnouncementRow {
+                announcement_id: row.id,
+                section_id,
+                name: safe_title(&row.name),
+                description: row.description.map(|value| safe_html(&value)),
+                publish_date: row.publish_date,
+                author_id: None,
+            }));
+        }
+        Ok(announcements)
     }
 
     async fn assignments(&self) -> Result<Vec<AssignmentDetail>> {
@@ -167,6 +250,21 @@ impl Upstream for SchoolWebUpstream {
 }
 
 impl SchoolWebUpstream {
+    async fn section_topics(&self, section: i64) -> Result<Vec<SchoolTopicRow>> {
+        self.client
+            .get(
+                &format!("/api/datadirect/sectiontopicsget/{section}/"),
+                &[
+                    ("format", "json"),
+                    ("active", "true"),
+                    ("future", "false"),
+                    ("expired", "false"),
+                    ("sharedTopics", "false"),
+                ],
+            )
+            .await
+    }
+
     async fn marking_periods(&self, section: i64) -> Result<Vec<GradebookPeriod>> {
         self.client
             .get(
@@ -211,11 +309,53 @@ impl SchoolWebUpstream {
                 if !seen.insert(row.assignment_index_id) {
                     return Err(Error::InvalidResponse("Duplicate assignment index".into()));
                 }
-                assignments.push(row.into_detail(section));
+                let mut assignment = row.into_detail(section);
+                assignment.short_description = safe_title(&assignment.short_description);
+                assignments.push(assignment);
             }
         }
         Ok(assignments)
     }
+}
+
+fn safe_title(value: &str) -> String {
+    ammonia::Builder::empty()
+        .clean_content_tags(["script", "style"].into_iter().collect())
+        .clean(value)
+        .to_string()
+}
+
+fn safe_html(value: &str) -> String {
+    ammonia::Builder::empty()
+        .tags(
+            [
+                "p",
+                "div",
+                "br",
+                "h1",
+                "h2",
+                "h3",
+                "strong",
+                "b",
+                "em",
+                "i",
+                "ul",
+                "ol",
+                "li",
+                "blockquote",
+                "pre",
+                "code",
+                "table",
+                "tr",
+                "th",
+                "td",
+            ]
+            .into_iter()
+            .collect(),
+        )
+        .clean_content_tags(["script", "style"].into_iter().collect())
+        .clean(value)
+        .to_string()
 }
 
 #[cfg(test)]
@@ -366,6 +506,22 @@ mod tests {
             upstream.section_grades(Some("102")).await,
             Err(Error::PermissionDenied)
         ));
+    }
+
+    #[test]
+    fn topic_items_use_the_content_index_id() {
+        let source: SchoolTopicItem = serde_json::from_value(json!({
+            "ContentId": 2, "ContentIndexId": 401, "ContentItemId": 501
+        }))
+        .unwrap();
+        assert_eq!(source.content_index_id, Some(401));
+    }
+
+    #[test]
+    fn live_content_keeps_formatting_and_removes_embedded_urls_and_scripts() {
+        let html = r#"<p onclick="action()">Read <strong>this</strong></p><a href="/download?token=fake">document</a><script>private()</script><img src="/download?token=fake">"#;
+        assert_eq!(safe_html(html), "<p>Read <strong>this</strong></p>document");
+        assert_eq!(safe_title(html), "Read thisdocument");
     }
 
     #[tokio::test]

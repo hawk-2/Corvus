@@ -95,6 +95,8 @@ pub struct TopicRow {
 pub struct TopicItem {
     #[serde(deserialize_with = "required_id")]
     pub content_id: i64,
+    #[serde(skip)]
+    pub topic_scoped_identity: bool,
     #[serde(deserialize_with = "required_id")]
     pub section_id: i64,
     #[serde(rename = "TopicIndexID", deserialize_with = "required_id")]
@@ -229,4 +231,35 @@ impl AssignmentCenter {
             ("PastBeforeLastWeek", self.past_before_last_week),
         ]
     }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct SchoolTopicRow {
+    #[serde(rename = "TopicID", deserialize_with = "required_id")]
+    pub topic_id: i64,
+    #[serde(rename = "TopicIndexID", deserialize_with = "required_id")]
+    pub topic_index_id: i64,
+    pub name: String,
+    pub publish_date: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct SchoolTopicItem {
+    #[serde(default, deserialize_with = "optional_integer")]
+    pub content_index_id: Option<i64>,
+    pub short_description: Option<String>,
+    pub headline: Option<String>,
+    pub long_description: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct SchoolAnnouncement {
+    #[serde(deserialize_with = "required_id")]
+    pub id: i64,
+    pub name: String,
+    pub description: Option<String>,
+    pub publish_date: Option<String>,
 }

@@ -215,7 +215,14 @@ pub fn material(
         });
     }
     Material {
-        metadata: Some(identity.metadata(Kind::Material, row.content_id)),
+        metadata: Some(identity.metadata(
+            Kind::Material,
+            if row.topic_scoped_identity {
+                composite(row.topic_index_id, row.content_id)
+            } else {
+                row.content_id.to_string()
+            },
+        )),
         section: Some(identity.reference(Kind::Section, row.section_id)),
         title: title.unwrap_or_default(),
         topic: Some(identity.reference(Kind::Topic, row.topic_index_id)),

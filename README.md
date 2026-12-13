@@ -34,7 +34,22 @@ The server binds to `127.0.0.1:50051`. It loads `.env` if present and respects `
 | `hunter` | `hunterschools` | `https://hunterschools.myschoolapp.com` | `America/New_York` |
 | `custom` | `CORVUS_INSTANCE_ID` | `CORVUS_BASE_URL` | `CORVUS_TIMEZONE` |
 
-The Hunter profile requires an existing authorized school-web session supplied through `CORVUS_HUNTER_SESSION`, and a separate random local gRPC credential supplied through `CORVUS_GRPC_TOKEN` (at least 32 characters). Supply both through the process environment. Live RPCs require `Authorization: Bearer <local gRPC credential>` on loopback. Session acquisition and refresh remain external. The custom profile requires a separate upstream implementation.
+The Hunter profile needs an authorized school-web session and a separate random local gRPC credential. Create the session with the bundled `corvus-login` binary; it uses the same browser handoff and [capture userscript](https://raw.githubusercontent.com/TogiFerretFerret/blackbaud-tui/main/capture.user.js) as Bromine. Install that userscript once in Tampermonkey or Violentmonkey, then run:
+
+```sh
+cargo run --locked --bin corvus-login -- YOUR_USERNAME
+```
+
+`YOUR_USERNAME` is the part of your school email before `@hunterschools.org`; a full email also works. The command opens the Blackbaud sign-in page, waits for the userscript callback on `127.0.0.1:8420`, and writes `~/.corvus/session.json` with mode 0600. Use `--no-open` to print the URL instead, `--timeout SECONDS` to change the five-minute wait, or `--session-file PATH` to choose another location.
+
+Start the server with a local gRPC credential:
+
+```sh
+export CORVUS_GRPC_TOKEN="$(openssl rand -hex 32)"
+CORVUS_PROFILE=hunter cargo run --locked --bin corvus
+```
+
+Corvus reads `CORVUS_HUNTER_SESSION` when it is set and otherwise loads the saved file. Set `CORVUS_SESSION_FILE` to load a different path. Both processes stay on loopback. Give Kestrel only `CORVUS_GRPC_TOKEN`; the Hunter session stays with Corvus. Rerun `corvus-login` when the saved session expires. The custom profile requires a separate upstream implementation.
 
 ```sh
 grpcurl -plaintext 127.0.0.1:50051 list

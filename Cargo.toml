@@ -17,6 +17,10 @@ path = "src/lib.rs"
 name = "corvus"
 path = "src/bin/corvus.rs"
 
+[[bin]]
+name = "corvus-login"
+path = "src/bin/corvus_login.rs"
+
 [dependencies]
 # LMSpec
 lmspec = { git = "https://github.com/hawk-2/LMSpec.git", branch = "main" }

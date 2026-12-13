@@ -60,6 +60,7 @@ sha2 = "0.10"
 base64 = "0.22"
 secrecy = "0.10"
 uuid = { version = "1", features = ["v4", "serde"] }
+dotenvy = "0.15.7"
 
 [dev-dependencies]
 wiremock = "0.6"

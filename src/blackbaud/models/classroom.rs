@@ -263,3 +263,20 @@ pub struct SchoolAnnouncement {
     pub description: Option<String>,
     pub publish_date: Option<String>,
 }
+
+/// Shared assignment fields selected from the student detail response.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct SchoolAssignmentDetail {
+    #[serde(deserialize_with = "required_id")]
+    pub assignment_index_id: i64,
+    #[serde(default, deserialize_with = "optional_integer")]
+    pub assignment_id: Option<i64>,
+    pub short_description: Option<String>,
+    pub long_description: Option<String>,
+    pub assignment_date: Option<String>,
+    #[serde(default, deserialize_with = "optional_number")]
+    pub max_points: Option<f64>,
+    #[serde(default, deserialize_with = "provider_flag")]
+    pub dropbox_ind: Option<bool>,
+}

@@ -1,8 +1,9 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use reqwest::{
     Client, Method, StatusCode,
-    header::{AUTHORIZATION, COOKIE, HeaderMap, HeaderValue},
+    cookie::Jar,
+    header::{AUTHORIZATION, HeaderMap, HeaderValue},
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde::de::DeserializeOwned;
@@ -14,6 +15,7 @@ use crate::error::{Error, Result};
 pub struct BlackbaudClient {
     http: Client,
     base_url: Url,
+    write_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl BlackbaudClient {
@@ -53,35 +55,44 @@ impl BlackbaudClient {
                 "Invalid Hunter session credential".into(),
             ));
         }
-        let mut cookie = HeaderValue::from_str(&format!("t={value}"))
-            .map_err(|_| Error::Configuration("Invalid Hunter session credential".into()))?;
-        cookie.set_sensitive(true);
-        let mut headers = HeaderMap::new();
-        headers.insert(COOKIE, cookie);
-        Self::with_headers(crate::config::Config::hunter_schools().base_url, headers)
+        let base_url = crate::config::Config::hunter_schools().base_url;
+        let cookies = Arc::new(Jar::default());
+        cookies.add_cookie_str(&format!("t={value}; Path=/; Secure; HttpOnly"), &base_url);
+        let http = Self::builder().cookie_provider(cookies).build()?;
+        Ok(Self {
+            http,
+            base_url,
+            write_lock: Arc::default(),
+        })
     }
 
-    fn with_headers(base_url: Url, headers: HeaderMap) -> Result<Self> {
-        let http = Client::builder()
-            .default_headers(headers)
+    fn builder() -> reqwest::ClientBuilder {
+        Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30))
             .user_agent(concat!("Corvus/", env!("CARGO_PKG_VERSION")))
-            .build()?;
+    }
 
-        Ok(Self { http, base_url })
+    fn with_headers(base_url: Url, headers: HeaderMap) -> Result<Self> {
+        let http = Self::builder().default_headers(headers).build()?;
+        Ok(Self {
+            http,
+            base_url,
+            write_lock: Arc::default(),
+        })
     }
 
     #[cfg(test)]
     pub(super) fn local_mock(base_url: Url) -> Self {
         Self {
-            http: Client::builder()
+            http: Self::builder()
                 .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
+                .cookie_store(true)
                 .build()
                 .unwrap(),
             base_url,
+            write_lock: Arc::default(),
         }
     }
 
@@ -99,6 +110,7 @@ impl BlackbaudClient {
         body: &serde_json::Value,
     ) -> Result<Vec<u8>> {
         let url = self.url(path)?;
+        let _write = self.write_lock.lock().await;
         let token: String = self.get("/api/security/csrftoken", &[]).await?;
         let mut token = HeaderValue::from_str(&token)
             .map_err(|_| Error::InvalidResponse("Invalid write verification token".into()))?;
@@ -168,14 +180,7 @@ mod tests {
     async fn transport_classifies_http_and_wire_failures() {
         let server = MockServer::start().await;
         // The test transport talks only to the local HTTP mock. The public constructor requires HTTPS.
-        let client = BlackbaudClient {
-            http: Client::builder()
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .unwrap(),
-            base_url: Url::parse(&server.uri()).unwrap(),
-        };
+        let client = BlackbaudClient::local_mock(Url::parse(&server.uri()).unwrap());
         let cases = [
             ("/unauthenticated", 401, Code::Unauthenticated),
             ("/forbidden", 403, Code::PermissionDenied),
@@ -220,6 +225,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn school_writes_echo_verification_cookies_from_token_response() {
+        use wiremock::matchers::{header, header_regex};
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/security/csrftoken"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .append_header(
+                        "Set-Cookie",
+                        "__RequestVerificationToken_OnSuite=synthetic; Path=/",
+                    )
+                    .append_header(
+                        "Set-Cookie",
+                        "__RequestVerificationToken_OnSuite_TokenId=pair; Path=/",
+                    )
+                    .set_body_json("synthetic pair"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/assignment2/assignmentstatusupdate"))
+            .and(header("RequestVerificationToken", "synthetic pair"))
+            .and(header_regex(
+                "Cookie",
+                "__RequestVerificationToken_OnSuite=synthetic",
+            ))
+            .and(header_regex(
+                "Cookie",
+                "__RequestVerificationToken_OnSuite_TokenId=pair",
+            ))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        BlackbaudClient::local_mock(server.uri().parse().unwrap())
+            .school_write(
+                Method::POST,
+                "/api/assignment2/assignmentstatusupdate",
+                &serde_json::json!({"assignmentIndexId": 501, "assignmentStatus": 0}),
+            )
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
     async fn transport_maps_disconnected_network_to_unavailable() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base_url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
@@ -234,6 +285,7 @@ mod tests {
                 .build()
                 .unwrap(),
             base_url,
+            write_lock: Arc::default(),
         };
         let error = client.get::<serde_json::Value>("/", &[]).await.unwrap_err();
         disconnect.await.unwrap();

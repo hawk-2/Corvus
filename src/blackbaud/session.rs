@@ -41,6 +41,14 @@ pub trait Upstream: Send + Sync {
         Ok(self.classroom().await?.assignments)
     }
 
+    async fn assignment(&self, id: &str) -> Result<AssignmentDetail> {
+        self.assignments()
+            .await?
+            .into_iter()
+            .find(|row| row.assignment_index_id.to_string() == id)
+            .ok_or(Error::NotFound)
+    }
+
     async fn student_assignments(&self) -> Result<(Vec<AssignmentDetail>, Vec<StudentDetail>)> {
         let data = self.classroom().await?;
         Ok((data.assignments, data.student_details))

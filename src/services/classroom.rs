@@ -147,12 +147,13 @@ impl ClassroomService for ClassroomRpc {
     ) -> Result<Response<GetAssignmentResponse>, Status> {
         let request = request.into_inner();
         required(&self.adapter, request.r#ref.as_ref(), Kind::Assignment)?;
-        let assignment = self
-            .assignments()
-            .await?
-            .into_iter()
-            .find(|item| reference(&item.metadata) == request.r#ref.as_ref())
-            .ok_or_else(|| Status::not_found("Resource not found"))?;
+        let id = request
+            .r#ref
+            .as_ref()
+            .ok_or_else(|| Status::invalid_argument("Missing assignment reference"))?;
+        let row = self.adapter.upstream.assignment(&id.resource_id).await?;
+        let assignment =
+            classroom::assignment(&self.adapter.identity, row, self.adapter.config.timezone)?;
         Ok(Response::new(GetAssignmentResponse {
             assignment: Some(assignment),
         }))

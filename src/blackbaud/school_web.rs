@@ -12,8 +12,8 @@ use crate::{
             Context,
             classroom::{
                 AnnouncementRow, AssignmentCenter, AssignmentDetail, AssignmentGrade,
-                SchoolAnnouncement, SchoolTopicItem, SchoolTopicRow, SectionAssignmentRow,
-                StudentDetail, TopicItem, TopicRow,
+                SchoolAnnouncement, SchoolAssignmentDetail, SchoolTopicItem, SchoolTopicRow,
+                SectionAssignmentRow, StudentDetail, TopicItem, TopicRow,
             },
             extras::{
                 GradeRow, GradebookAssignment, GradebookPeriod, MarkingPeriod, SchoolSectionInfo,
@@ -435,6 +435,51 @@ impl Upstream for SchoolWebUpstream {
         self.section_assignments(self.context().await?).await
     }
 
+    async fn assignment(&self, id: &str) -> Result<AssignmentDetail> {
+        let context = self.context().await?;
+        let student = context
+            .user_info
+            .as_ref()
+            .and_then(|user| user.user_id)
+            .ok_or(Error::Unauthenticated)?;
+        let mut row = self
+            .section_assignments(context)
+            .await?
+            .into_iter()
+            .find(|row| row.assignment_index_id.to_string() == id)
+            .ok_or(Error::NotFound)?;
+        let detail: SchoolAssignmentDetail = self
+            .client
+            .get(
+                "/api/assignment2/UserAssignmentDetailsGetAllStudentData",
+                &[
+                    ("assignmentIndexId", id),
+                    ("studentUserId", &student.to_string()),
+                    ("personaId", "2"),
+                ],
+            )
+            .await?;
+        if detail.assignment_index_id != row.assignment_index_id {
+            return Err(Error::InvalidResponse(
+                "Assignment detail ID differs from list".into(),
+            ));
+        }
+        row.assignment_id = detail.assignment_id;
+        if let Some(title) = detail
+            .short_description
+            .as_deref()
+            .map(safe_title)
+            .filter(|title| !title.is_empty())
+        {
+            row.short_description = title;
+        }
+        row.long_description = detail.long_description.as_deref().map(safe_html);
+        row.assignment_date = detail.assignment_date;
+        row.max_points = detail.max_points;
+        row.dropbox_ind = detail.dropbox_ind;
+        Ok(row)
+    }
+
     async fn student_assignments(&self) -> Result<(Vec<AssignmentDetail>, Vec<StudentDetail>)> {
         let context = self.context().await?;
         let student_user_id = context
@@ -627,10 +672,21 @@ fn school_due(value: &str) -> Result<String> {
 }
 
 fn safe_title(value: &str) -> String {
-    ammonia::Builder::empty()
+    let serialized = ammonia::Builder::empty()
         .clean_content_tags(["script", "style"].into_iter().collect())
         .clean(value)
-        .to_string()
+        .to_string();
+
+    // The HTML parser already decoded the source. Undo only the escapes
+    // emitted by its text serializer, decoding ampersands last.
+    serialized
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn safe_html(value: &str) -> String {
@@ -692,12 +748,12 @@ mod tests {
                     {"GroupName": "Math", "SectionId": 102, "LeadSectionId": 101, "Category": "Mathematics"},
                     {"GroupName": "School", "SectionId": 999, "LeadSectionId": 999, "Category": "School Wide"}
                 ]
-            }))).expect(2).mount(&server).await;
+            }))).expect(3).mount(&server).await;
         Mock::given(method("GET")).and(path("/api/assignment/forsection/101/"))
             .and(query_param("format", "json")).and(query_param("dateSort", "1")).and(query_param("personaId", "2"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!([
-                {"AssignmentIndexId": "501", "AssignmentDescription": "Read chapter 3", "DateDue": "11/2/2026 9:00 AM", "Major": 0}
-            ]))).expect(2).mount(&server).await;
+                {"AssignmentIndexId": "501", "AssignmentDescription": "Read&nbsp;&amp; review", "DateDue": "11/2/2026 9:00 AM", "Major": 0}
+            ]))).expect(3).mount(&server).await;
         Mock::given(method("GET"))
             .and(path("/api/assignment2/StudentAssignmentCenterGet"))
             .and(query_param("displayByDueDate", "true"))
@@ -705,6 +761,21 @@ mod tests {
                 "Missing": [{"AssignmentIndexId": 501, "AssignmentStatusType": 1, "MissingInd": 1}],
                 "DueToday": [{"UserTaskInd": 1}],
                 "DueTomorrow": [{"AssignmentIndexId": 501, "AssignmentStatusType": 0}]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(
+                "/api/assignment2/UserAssignmentDetailsGetAllStudentData",
+            ))
+            .and(query_param("assignmentIndexId", "501"))
+            .and(query_param("studentUserId", "7"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "AssignmentIndexId": 501,
+                "ShortDescription": "Read&nbsp;&amp; review",
+                "LongDescription": "<p>Read <strong>chapter three</strong>.</p>",
+                "SubmissionResults": [{"Detail":"synthetic private answer"}]
             })))
             .expect(1)
             .mount(&server)
@@ -736,6 +807,7 @@ mod tests {
                 .resource_id,
             "501"
         );
+        assert_eq!(assignment.title, "Read & review");
         assert_eq!(assignment.section.as_ref().unwrap().resource_id, "101");
         assert!(assignment.due_at.is_some());
         assert_eq!(
@@ -759,7 +831,23 @@ mod tests {
             lmspec::classroom::v1::ProgressStatus::Unspecified as i32
         );
         assert!(states[0].latest_submission.is_none());
-        assert_eq!(server.received_requests().await.unwrap().len(), 5);
+        let detail = rpc
+            .get_assignment(Request::new(lmspec::classroom::v1::GetAssignmentRequest {
+                r#ref: assignment.metadata.as_ref().unwrap().r#ref.clone(),
+            }))
+            .await
+            .unwrap()
+            .into_inner()
+            .assignment
+            .unwrap();
+        assert_eq!(detail.title, "Read & review");
+        assert_eq!(detail.due_at, assignment.due_at);
+        let body = detail.instructions.unwrap().blocks.remove(0).block.unwrap();
+        assert!(
+            matches!(body, lmspec::common::v1::content_block::Block::Text(text)
+            if text.body == "<p>Read <strong>chapter three</strong>.</p>")
+        );
+        assert_eq!(server.received_requests().await.unwrap().len(), 8);
     }
 
     #[tokio::test]
@@ -1002,6 +1090,14 @@ mod tests {
         let html = r#"<p onclick="action()">Read <strong>this</strong></p><a href="/download?token=fake">document</a><script>private()</script><img src="/download?token=fake">"#;
         assert_eq!(safe_html(html), "<p>Read <strong>this</strong></p>document");
         assert_eq!(safe_title(html), "Read thisdocument");
+        assert_eq!(
+            safe_title(" Review&nbsp;   A &amp; B&#160; "),
+            "Review A & B"
+        );
+        assert_eq!(
+            safe_title("&#x2014; &lt;example&gt; &amp;nbsp;"),
+            "— <example> &nbsp;"
+        );
     }
 
     #[tokio::test]

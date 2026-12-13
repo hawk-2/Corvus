@@ -42,4 +42,45 @@ impl Config {
             timezone,
         })
     }
+
+    pub fn hunter_schools() -> Self {
+        Self::new(
+            "hunterschools",
+            "https://hunterschools.myschoolapp.com",
+            "America/New_York",
+        )
+        .expect("Invalid built-in Hunter Schools configuration")
+    }
+
+    pub fn fixture() -> Self {
+        Self::new(
+            "corvus-fixture",
+            "https://example.invalid",
+            "America/New_York",
+        )
+        .expect("Invalid built-in fixture configuration")
+    }
+
+    pub fn from_env() -> Result<Self> {
+        let profile = std::env::var("CORVUS_PROFILE").unwrap_or_else(|_| "fixture".into());
+
+        match profile.as_str() {
+            "hunter" | "hunterschools" => Ok(Self::hunter_schools()),
+            "fixture" => Ok(Self::fixture()),
+
+            "custom" => {
+                let required = |key: &str| {
+                    std::env::var(key).map_err(|_| Error::Configuration(format!("Missing {key}")))
+                };
+
+                Self::new(
+                    required("CORVUS_INSTANCE_ID")?,
+                    &required("CORVUS_BASE_URL")?,
+                    &required("CORVUS_TIMEZONE")?,
+                )
+            }
+
+            _ => Err(Error::Configuration(format!("Unknown profile: {profile}"))),
+        }
+    }
 }

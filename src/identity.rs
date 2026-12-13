@@ -70,3 +70,8 @@ impl Identity {
         Ok(&reference.resource_id)
     }
 }
+
+/// Delimit nonnegative numeric components without losing their boundaries.
+pub fn composite(first: i64, second: i64) -> String {
+    format!("{first}:{second}")
+}

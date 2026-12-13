@@ -67,3 +67,12 @@ fn rejects_invalid_timezones() {
         );
     }
 }
+
+#[test]
+fn fixture_upstream_rejects_institutional_identity() {
+    use corvus::{adapter::Adapter, blackbaud::session::FixtureUpstream};
+    use std::sync::Arc;
+
+    let upstream = FixtureUpstream::from_json(include_str!("../fixtures/context.json")).unwrap();
+    assert!(Adapter::new(Config::hunter_schools(), Arc::new(upstream)).is_err());
+}

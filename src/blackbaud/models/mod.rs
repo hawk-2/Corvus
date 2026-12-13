@@ -66,3 +66,31 @@ pub struct Context {
     #[serde(default)]
     pub groups: Vec<Group>,
 }
+
+pub mod classroom;
+pub mod extras;
+
+fn required_id<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    optional_integer(d)?
+        .filter(|id| *id > 0)
+        .ok_or_else(|| serde::de::Error::custom("Expected a positive provider identifier"))
+}
+
+fn optional_number<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+    let value = Value::deserialize(d)?;
+    let number = match value {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    };
+    Ok(number.filter(|n| n.is_finite() && *n != MISSING_NUMBER as f64))
+}
+
+fn provider_flag<'de, D: Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    let value = Value::deserialize(d)?;
+    Ok(match value {
+        Value::Bool(b) => Some(b),
+        Value::Number(n) => n.as_i64().filter(|n| *n != MISSING_NUMBER).map(|n| n != 0),
+        _ => None,
+    })
+}

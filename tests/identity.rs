@@ -40,3 +40,11 @@ fn rejects_wrong_resource_kind() {
             .is_err()
     );
 }
+
+#[test]
+fn composite_ids_preserve_component_boundaries() {
+    use corvus::identity::composite;
+    assert_eq!(composite(12, 3), "12:3");
+    assert_ne!(composite(12, 3), composite(1, 23));
+    assert_ne!(composite(12, 3), composite(3, 12));
+}

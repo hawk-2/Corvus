@@ -28,5 +28,284 @@
       "LeadSectionId": 999,
       "Category": "School Wide"
     }
+  ],
+  "Academic": {
+    "People": [
+      {
+        "UserId": 7,
+        "Name": "Alex Example"
+      },
+      {
+        "UserId": 8,
+        "Name": "Jamie Example"
+      },
+      {
+        "UserId": 20,
+        "Name": "Morgan Sample"
+      },
+      {
+        "UserId": 21,
+        "Name": "Taylor Sample"
+      }
+    ],
+    "Roster": [
+      {
+        "SectionId": 101,
+        "UserId": 7,
+        "EnrollmentType": "Student"
+      },
+      {
+        "SectionId": 101,
+        "UserId": 8,
+        "EnrollmentType": "Student"
+      },
+      {
+        "SectionId": 101,
+        "UserId": 20,
+        "TeacherType": "Teacher"
+      },
+      {
+        "SectionId": 102,
+        "UserId": 7,
+        "EnrollmentType": "Student"
+      },
+      {
+        "SectionId": 102,
+        "UserId": 8,
+        "EnrollmentType": "Student"
+      },
+      {
+        "SectionId": 102,
+        "UserId": 21,
+        "TeacherType": "Teacher"
+      },
+      {
+        "SectionId": 103,
+        "UserId": 7,
+        "EnrollmentType": "Student"
+      },
+      {
+        "SectionId": 103,
+        "UserId": 8,
+        "EnrollmentType": "Student"
+      },
+      {
+        "SectionId": 103,
+        "UserId": 21,
+        "TeacherType": "Teacher"
+      }
+    ],
+    "SectionInfo": [
+      {
+        "SectionId": 101,
+        "Identifier": "MATH-A",
+        "Room": "Room 12",
+        "Description": "<p>Investigate patterns and proofs.</p>"
+      }
+    ],
+    "MarkingPeriods": [
+      {
+        "MarkingPeriodId": 301,
+        "SectionId": 101,
+        "MarkingPeriodDescription": "First grading period"
+      }
+    ]
+  },
+  "Classroom": {
+    "Assignments": [
+      {
+        "AssignmentIndexId": "501",
+        "AssignmentId": 901,
+        "SectionId": 101,
+        "ShortDescription": "Patterns",
+        "LongDescription": "<p>Describe the <strong>pattern</strong> and show your work.</p>",
+        "AssignmentType": "Homework",
+        "AssignmentDate": "10/28/2026 8:00 AM",
+        "DueDate": "11/2/2026 9:00 AM",
+        "MaxPoints": "10",
+        "Major": 0,
+        "DropboxInd": 1,
+        "DownloadItems": [
+          {
+            "DownloadId": 801,
+            "FriendlyFileName": "patterns.txt"
+          }
+        ]
+      },
+      {
+        "AssignmentIndexId": 502,
+        "AssignmentId": 902,
+        "SectionId": 102,
+        "ShortDescription": "Patterns",
+        "AssignmentType": "Project",
+        "Major": true,
+        "MaxPoints": 0
+      },
+      {
+        "AssignmentIndexId": 503,
+        "AssignmentId": 903,
+        "SectionId": 103,
+        "ShortDescription": "Motion",
+        "AssignmentType": "Lab",
+        "DueDate": "2026-11-05T16:30:00-05:00",
+        "MaxPoints": 15
+      },
+      {
+        "AssignmentIndexId": 504,
+        "AssignmentId": 904,
+        "SectionId": 101,
+        "ShortDescription": "Reading notes",
+        "AssignmentType": "Reading",
+        "DueDate": "11/1/2026 1:30 AM"
+      }
+    ],
+    "StudentDetails": [
+      {
+        "AssignmentIndexId": 501,
+        "StudentUserId": 7,
+        "CenterBucket": "DueToday",
+        "CenterStatus": -1,
+        "AssignmentGrade": {
+          "AssignmentStatusType": 1,
+          "MissingInd": false,
+          "LateInd": 1,
+          "IncompleteInd": 0
+        },
+        "SubmissionResults": [
+          {
+            "SubmissionId": 601,
+            "LastSubmitDate": "11/2/2026 9:30 AM",
+            "Detail": "<p>Example answer.</p>",
+            "LateInd": 1
+          }
+        ]
+      },
+      {
+        "AssignmentIndexId": 501,
+        "StudentUserId": 8,
+        "AssignmentGrade": {
+          "AssignmentStatusType": 2,
+          "MissingInd": 1
+        }
+      },
+      {
+        "AssignmentIndexId": 502,
+        "StudentUserId": 7,
+        "AssignmentGrade": {
+          "AssignmentStatusType": 0,
+          "MissingInd": 0
+        }
+      },
+      {
+        "AssignmentIndexId": 502,
+        "StudentUserId": 8,
+        "AssignmentGrade": {
+          "ExemptInd": 1
+        }
+      },
+      {
+        "AssignmentIndexId": 503,
+        "StudentUserId": 7,
+        "AssignmentGrade": {
+          "AssignmentStatusType": 4
+        },
+        "SubmissionResults": [
+          {
+            "SubmissionId": 602,
+            "LastSavedDate": "11/3/2026 3:00 PM"
+          }
+        ]
+      },
+      {
+        "AssignmentIndexId": 504,
+        "StudentUserId": 7,
+        "CenterStatus": -1,
+        "CenterBucket": "DueToday"
+      }
+    ],
+    "Topics": [
+      {
+        "TopicID": 301,
+        "TopicIndexID": 401,
+        "SectionId": 101,
+        "Name": "Sequences"
+      },
+      {
+        "TopicID": 302,
+        "TopicIndexID": 402,
+        "SectionId": 101,
+        "Name": "Practice",
+        "ParentTopicIndexId": 401
+      }
+    ],
+    "TopicItems": [
+      {
+        "ContentId": 701,
+        "SectionId": 101,
+        "TopicIndexID": 402,
+        "ShortDescription": "Worksheet",
+        "DownloadId": 801
+      },
+      {
+        "ContentId": 702,
+        "SectionId": 101,
+        "TopicIndexID": 401,
+        "Headline": "Reference",
+        "Url": "https://example.invalid/sequence-reference",
+        "LongDescription": "<p>Review the examples.</p>"
+      }
+    ],
+    "Announcements": [
+      {
+        "AnnouncementId": 710,
+        "SectionId": 101,
+        "Name": "Workshop",
+        "Description": "<p>Bring your notes.</p>",
+        "AuthorId": 20,
+        "PublishDate": "11/1/2026 9:00 AM"
+      }
+    ]
+  },
+  "Grades": [
+    {
+      "AssignmentIndexId": 501,
+      "StudentId": 7,
+      "SectionId": 101,
+      "Points": "12",
+      "MaxPoints": 10,
+      "IncludeCumulativeGrade": true,
+      "Comment": "<p>Extra credit included.</p>"
+    },
+    {
+      "AssignmentIndexId": 502,
+      "StudentId": 8,
+      "SectionId": 102,
+      "Points": "-2147483648",
+      "Exempt": 1,
+      "MaxPoints": 0
+    },
+    {
+      "AssignmentIndexId": 503,
+      "StudentId": 7,
+      "SectionId": 103,
+      "Points": 0,
+      "MaxPoints": 15,
+      "IncludeCumulativeGrade": 0
+    },
+    {
+      "AssignmentIndexId": 504,
+      "StudentId": 7,
+      "SectionId": 101,
+      "Points": "-2147483648"
+    }
+  ],
+  "Files": [
+    {
+      "DownloadId": 801,
+      "FriendlyFileName": "patterns.txt",
+      "MediaType": "text/plain",
+      "SizeBytes": 30,
+      "FixtureText": "Synthetic sequence worksheet.\n"
+    }
   ]
 }

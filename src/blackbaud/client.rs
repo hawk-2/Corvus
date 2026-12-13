@@ -18,8 +18,16 @@ pub struct BlackbaudClient {
 
 impl BlackbaudClient {
     pub fn new(base_url: Url, access_token: SecretString) -> Result<Self> {
-        if base_url.scheme() != "https" {
-            return Err(Error::Configuration("HTTPS required".into()));
+        if base_url.scheme() != "https"
+            || base_url.host_str().is_none()
+            || !base_url.username().is_empty()
+            || base_url.password().is_some()
+            || base_url.query().is_some()
+            || base_url.fragment().is_some()
+        {
+            return Err(Error::Configuration(
+                "Expected a valid HTTPS upstream URL".into(),
+            ));
         }
 
         let mut headers = HeaderMap::new();
@@ -77,9 +85,93 @@ impl BlackbaudClient {
             _ => {}
         }
 
-        response
-            .json::<T>()
+        let bytes = response.bytes().await?;
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tonic::{Code, Status};
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{method, path},
+    };
+
+    #[tokio::test]
+    async fn transport_classifies_http_and_wire_failures() {
+        let server = MockServer::start().await;
+        // The test transport talks only to the local HTTP mock. The public constructor requires HTTPS.
+        let client = BlackbaudClient {
+            http: Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap(),
+            base_url: Url::parse(&server.uri()).unwrap(),
+        };
+        let cases = [
+            ("/unauthenticated", 401, Code::Unauthenticated),
+            ("/forbidden", 403, Code::PermissionDenied),
+            ("/missing", 404, Code::NotFound),
+            ("/limited", 429, Code::ResourceExhausted),
+            ("/unavailable", 503, Code::Unavailable),
+            ("/redirect", 302, Code::DataLoss),
+            ("/malformed", 200, Code::DataLoss),
+            ("/missing-field", 200, Code::DataLoss),
+        ];
+        for (route, http, code) in cases {
+            let body = if route == "/malformed" { "{" } else { "{}" };
+            Mock::given(method("GET"))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(http).set_body_string(body))
+                .mount(&server)
+                .await;
+            let error = client
+                .get::<crate::blackbaud::models::classroom::AssignmentDetail>(route, &[])
+                .await
+                .unwrap_err();
+            assert_eq!(Status::from(error).code(), code, "{route}");
+        }
+        Mock::given(method("GET"))
+            .and(path("/ok"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"UserInfo": {"UserId": 7}})),
+            )
+            .mount(&server)
+            .await;
+        let context = client
+            .get::<crate::blackbaud::models::Context>("/ok", &[])
             .await
-            .map_err(|_| Error::InvalidResponse("Unable to decode upstream JSON".into()))
+            .unwrap();
+        assert_eq!(context.user_info.unwrap().user_id, Some(7));
+        let error = client
+            .get::<serde_json::Value>("https://example.invalid/", &[])
+            .await
+            .unwrap_err();
+        assert_eq!(Status::from(error).code(), Code::InvalidArgument);
+    }
+
+    #[tokio::test]
+    async fn transport_maps_disconnected_network_to_unavailable() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let disconnect = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            drop(stream);
+        });
+        let client = BlackbaudClient {
+            http: Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(1))
+                .build()
+                .unwrap(),
+            base_url,
+        };
+        let error = client.get::<serde_json::Value>("/", &[]).await.unwrap_err();
+        disconnect.await.unwrap();
+        assert_eq!(Status::from(error).code(), Code::Unavailable);
     }
 }

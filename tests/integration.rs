@@ -15,7 +15,7 @@ use lmspec::{
 use tonic::Request;
 
 fn adapter() -> Adapter {
-    let config = Config::new("test-school", "https://example.invalid", "America/New_York").unwrap();
+    let config = Config::fixture();
 
     let upstream = FixtureUpstream::from_json(include_str!("../fixtures/context.json")).unwrap();
 

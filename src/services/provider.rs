@@ -15,15 +15,142 @@ impl ProviderRpc {
     }
 }
 
-const METHODS: &[&str] = &[
-    "lmspec.provider.v1.ProviderService/GetProviderInfo",
-    "lmspec.provider.v1.ProviderService/GetConnectionInfo",
-    "lmspec.provider.v1.ProviderService/GetCapabilities",
-    "lmspec.academic.v1.AcademicService/GetCourse",
-    "lmspec.academic.v1.AcademicService/ListCourses",
-    "lmspec.academic.v1.AcademicService/GetSection",
-    "lmspec.academic.v1.AcademicService/ListSections",
+#[derive(Clone, Copy, PartialEq)]
+enum Domain {
+    Provider,
+    Context,
+    Academic,
+    Terms,
+    Classroom,
+    Grades,
+    Files,
+    Unsupported,
+}
+
+struct Method {
+    name: &'static str,
+    domain: Domain,
+    filters: &'static [&'static str],
+}
+
+impl Method {
+    const fn read(name: &'static str, domain: Domain, filters: &'static [&'static str]) -> Self {
+        Self {
+            name,
+            domain,
+            filters,
+        }
+    }
+
+    const fn unsupported(name: &'static str) -> Self {
+        Self::read(name, Domain::Unsupported, &[])
+    }
+}
+
+const SERVICES: &[(&str, &[Method])] = &[
+    (
+        "lmspec.provider.v1.ProviderService",
+        &[
+            Method::read("GetProviderInfo", Domain::Provider, &[]),
+            Method::read("GetConnectionInfo", Domain::Provider, &[]),
+            Method::read("GetCapabilities", Domain::Provider, &[]),
+        ],
+    ),
+    (
+        "lmspec.academic.v1.AcademicService",
+        &[
+            Method::read("GetCurrentUser", Domain::Context, &[]),
+            Method::unsupported("GetOrganization"),
+            Method::unsupported("ListOrganizations"),
+            Method::read("GetUser", Domain::Academic, &[]),
+            Method::read("GetTerm", Domain::Terms, &[]),
+            Method::read("ListTerms", Domain::Terms, &["kinds"]),
+            Method::read("GetCourse", Domain::Context, &[]),
+            Method::read("ListCourses", Domain::Context, &[]),
+            Method::read("GetSection", Domain::Context, &[]),
+            Method::read("ListSections", Domain::Context, &["course"]),
+            Method::read("GetEnrollment", Domain::Academic, &[]),
+            Method::read(
+                "ListEnrollments",
+                Domain::Academic,
+                &["section", "user", "roles"],
+            ),
+        ],
+    ),
+    (
+        "lmspec.classroom.v1.ClassroomService",
+        &[
+            Method::read("GetAssignment", Domain::Classroom, &[]),
+            Method::read("ListAssignments", Domain::Classroom, &["section", "kinds"]),
+            Method::unsupported("CreateAssignment"),
+            Method::unsupported("UpdateAssignment"),
+            Method::unsupported("DeleteAssignment"),
+            Method::unsupported("PublishAssignment"),
+            Method::read("GetStudentAssignment", Domain::Classroom, &[]),
+            Method::read(
+                "ListStudentAssignments",
+                Domain::Classroom,
+                &[
+                    "student",
+                    "section",
+                    "assignment",
+                    "progress_statuses",
+                    "missing",
+                    "exempt",
+                ],
+            ),
+            Method::unsupported("UpdateStudentProgress"),
+            Method::read("GetSubmission", Domain::Classroom, &[]),
+            Method::read(
+                "ListSubmissions",
+                Domain::Classroom,
+                &["assignment", "author", "statuses"],
+            ),
+            Method::unsupported("CreateSubmission"),
+            Method::unsupported("UpdateSubmission"),
+            Method::unsupported("SubmitSubmission"),
+            Method::unsupported("WithdrawSubmission"),
+            Method::read("ListTopics", Domain::Classroom, &["section", "parent"]),
+            Method::read(
+                "ListMaterials",
+                Domain::Classroom,
+                &["section", "topic", "kinds"],
+            ),
+            Method::read("ListAnnouncements", Domain::Classroom, &["section"]),
+            Method::unsupported("ListDiscussions"),
+            Method::unsupported("ListDiscussionPosts"),
+            Method::unsupported("CreateDiscussionPost"),
+        ],
+    ),
+    (
+        "lmspec.assessment.v1.AssessmentService",
+        &[
+            Method::read("GetGrade", Domain::Grades, &[]),
+            Method::read(
+                "ListGrades",
+                Domain::Grades,
+                &["student", "assignment", "section", "statuses"],
+            ),
+            Method::unsupported("CreateGrade"),
+            Method::unsupported("UpdateGrade"),
+            Method::unsupported("PublishGrade"),
+            Method::unsupported("GetRubric"),
+            Method::unsupported("ListRubrics"),
+        ],
+    ),
+    (
+        "lmspec.files.v1.FileService",
+        &[
+            Method::read("GetFile", Domain::Files, &[]),
+            Method::read("DownloadFile", Domain::Files, &[]),
+            Method::unsupported("UploadFile"),
+        ],
+    ),
 ];
+
+pub(crate) fn service_names() -> impl Iterator<Item = &'static str> {
+    SERVICES.iter().map(|(name, _)| *name)
+}
 
 #[tonic::async_trait]
 impl ProviderService for ProviderRpc {
@@ -70,7 +197,7 @@ impl ProviderService for ProviderRpc {
                 }),
 
                 status: ConnectionStatus::Active as i32,
-                established_at: Some(self.adapter.established_at.clone()),
+                established_at: Some(self.adapter.established_at),
                 expires_at: None,
             }),
         }))
@@ -88,41 +215,59 @@ impl ProviderService for ProviderRpc {
             ));
         }
 
-        let methods = if request.methods.is_empty() {
-            METHODS.iter().map(|s| s.to_string()).collect::<Vec<_>>()
+        let fixture = self.adapter.upstream.fixture_domains();
+        let declarations = || {
+            SERVICES.iter().flat_map(|(service, methods)| {
+                methods
+                    .iter()
+                    .map(move |method| (format!("{service}/{}", method.name), method))
+            })
+        };
+        let requested = if request.methods.is_empty() {
+            declarations().map(|(name, _)| name).collect()
         } else {
             request.methods
         };
-
-        let methods = methods
+        let methods = requested
             .into_iter()
-            .map(|method| {
-                let supported = METHODS.contains(&method.as_str());
-
-                let academic = method.starts_with("lmspec.academic.");
-
+            .map(|name| {
+                let declaration = declarations()
+                    .find(|(method, _)| *method == name)
+                    .map(|(_, method)| method);
+                let domain = declaration.map_or(Domain::Unsupported, |method| method.domain);
+                let available = match domain {
+                    Domain::Provider => true,
+                    Domain::Context => fixture.is_some(),
+                    Domain::Academic => fixture.is_some_and(|f| f.academic),
+                    Domain::Terms => fixture.is_some_and(|f| f.terms),
+                    Domain::Classroom => fixture.is_some_and(|f| f.classroom),
+                    Domain::Grades => fixture.is_some_and(|f| f.grades),
+                    Domain::Files => fixture.is_some_and(|f| f.files),
+                    Domain::Unsupported => false,
+                };
+                let support = match (available, domain) {
+                    (false, _) => SupportLevel::Unsupported,
+                    (true, Domain::Provider) => SupportLevel::Full,
+                    (true, _) => SupportLevel::Partial,
+                };
+                let list = available && declaration.is_some_and(|m| m.name.starts_with("List"));
                 MethodCapability {
-                    method,
-                    support: if !supported {
-                        SupportLevel::Unsupported as i32
-                    } else if academic {
-                        SupportLevel::Partial as i32
+                    method: name,
+                    support: support as i32,
+                    authorization: if available {
+                        AuthorizationStatus::Allowed
                     } else {
-                        SupportLevel::Full as i32
-                    },
-
-                    authorization: if supported {
-                        AuthorizationStatus::Allowed as i32
-                    } else {
-                        AuthorizationStatus::Unspecified as i32
-                    },
-
-                    limitation: if supported && academic {
-                        Some("Fixture-backed academic data".into())
-                    } else {
-                        None
-                    },
-
+                        AuthorizationStatus::Unspecified
+                    } as i32,
+                    supported_filters: list.then(|| prost_types::FieldMask {
+                        paths: declaration
+                            .into_iter()
+                            .flat_map(|m| m.filters.iter().map(|s| (*s).to_owned()))
+                            .collect(),
+                    }),
+                    maximum_page_size: list.then_some(crate::pagination::MAX_PAGE_SIZE as u32),
+                    limitation: (support == SupportLevel::Partial)
+                        .then(|| "Synthetic fixture data only".into()),
                     ..Default::default()
                 }
             })

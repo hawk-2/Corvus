@@ -1,0 +1,137 @@
+use super::*;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct AssignmentDetail {
+    #[serde(deserialize_with = "required_id")]
+    pub assignment_index_id: i64,
+    #[serde(default, deserialize_with = "optional_integer")]
+    pub assignment_id: Option<i64>,
+    #[serde(deserialize_with = "required_id")]
+    pub section_id: i64,
+    pub short_description: String,
+    pub long_description: Option<String>,
+    pub assignment_type: Option<String>,
+    pub assignment_date: Option<String>,
+    pub due_date: Option<String>,
+    #[serde(default, deserialize_with = "optional_number")]
+    pub max_points: Option<f64>,
+    #[serde(default, deserialize_with = "provider_flag")]
+    pub major: Option<bool>,
+    #[serde(default, deserialize_with = "provider_flag")]
+    pub dropbox_ind: Option<bool>,
+    #[serde(default)]
+    pub download_items: Vec<DownloadItem>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct DownloadItem {
+    #[serde(deserialize_with = "required_id")]
+    pub download_id: i64,
+    pub friendly_file_name: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct StudentDetail {
+    #[serde(deserialize_with = "required_id")]
+    pub student_user_id: i64,
+    #[serde(deserialize_with = "required_id")]
+    pub assignment_index_id: i64,
+    pub assignment_grade: Option<AssignmentGrade>,
+    #[serde(default, deserialize_with = "optional_integer")]
+    pub center_status: Option<i64>,
+    pub center_bucket: Option<String>,
+    pub date_due: Option<String>,
+    #[serde(default)]
+    pub submission_results: Vec<SubmissionResult>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct AssignmentGrade {
+    #[serde(default, deserialize_with = "optional_integer")]
+    pub assignment_status_type: Option<i64>,
+    #[serde(default, deserialize_with = "provider_flag")]
+    pub late_ind: Option<bool>,
+    #[serde(default, deserialize_with = "provider_flag")]
+    pub missing_ind: Option<bool>,
+    #[serde(default, deserialize_with = "provider_flag")]
+    pub exempt_ind: Option<bool>,
+    #[serde(default, deserialize_with = "provider_flag")]
+    pub incomplete_ind: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct SubmissionResult {
+    #[serde(deserialize_with = "required_id")]
+    pub submission_id: i64,
+    pub last_submit_date: Option<String>,
+    pub last_saved_date: Option<String>,
+    pub detail: Option<String>,
+    #[serde(default, deserialize_with = "provider_flag")]
+    pub late_ind: Option<bool>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct TopicRow {
+    #[serde(rename = "TopicID", deserialize_with = "required_id")]
+    pub topic_id: i64,
+    #[serde(rename = "TopicIndexID", deserialize_with = "required_id")]
+    pub topic_index_id: i64,
+    #[serde(deserialize_with = "required_id")]
+    pub section_id: i64,
+    pub name: String,
+    pub publish_date: Option<String>,
+    #[serde(default, deserialize_with = "optional_integer")]
+    pub parent_topic_index_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct TopicItem {
+    #[serde(deserialize_with = "required_id")]
+    pub content_id: i64,
+    #[serde(deserialize_with = "required_id")]
+    pub section_id: i64,
+    #[serde(rename = "TopicIndexID", deserialize_with = "required_id")]
+    pub topic_index_id: i64,
+    pub short_description: Option<String>,
+    pub headline: Option<String>,
+    pub long_description: Option<String>,
+    pub url: Option<String>,
+    #[serde(default, deserialize_with = "optional_integer")]
+    pub download_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct AnnouncementRow {
+    #[serde(deserialize_with = "required_id")]
+    pub announcement_id: i64,
+    #[serde(deserialize_with = "required_id")]
+    pub section_id: i64,
+    pub name: String,
+    pub description: Option<String>,
+    pub publish_date: Option<String>,
+    #[serde(default, deserialize_with = "optional_integer")]
+    pub author_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct ClassroomData {
+    #[serde(default)]
+    pub assignments: Vec<AssignmentDetail>,
+    #[serde(default)]
+    pub student_details: Vec<StudentDetail>,
+    #[serde(default)]
+    pub topics: Vec<TopicRow>,
+    #[serde(default)]
+    pub topic_items: Vec<TopicItem>,
+    #[serde(default)]
+    pub announcements: Vec<AnnouncementRow>,
+}

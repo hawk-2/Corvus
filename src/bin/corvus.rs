@@ -35,6 +35,8 @@ async fn main() -> anyhow::Result<()> {
 
     let reflection = tonic_reflection::server::Builder::configure()
         .register_encoded_file_descriptor_set(lmspec::FILE_DESCRIPTOR_SET)
+        .with_service_name("lmspec.provider.v1.ProviderService")
+        .with_service_name("lmspec.academic.v1.AcademicService")
         .build_v1()?;
 
     let address = "127.0.0.1:50051".parse()?;

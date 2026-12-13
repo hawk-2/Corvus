@@ -14,7 +14,7 @@ The upstream layer reads typed Blackbaud-shaped data. The mapping layer converts
 | AssessmentService | GetGrade, ListGrades |
 | FileService | GetFile, DownloadFile |
 
-The resource RPCs use fixtures. Organization, discussion, rubric, and mutation RPCs on the registered services return `UNIMPLEMENTED`. SyncService and WorkloadService are unregistered. `GetCapabilities` reports supported filters and page limits. The [mapping notes](docs/blackbaud-mapping.md) describe coverage and the upstream contracts still needed.
+The table shows fixture coverage. The Hunter profile also supports live current-user, course, section, and assignment reads for the authenticated session. Organization, discussion, rubric, and mutation RPCs on the registered services return `UNIMPLEMENTED`. SyncService and WorkloadService are unregistered. `GetCapabilities` reports supported filters and page limits. The [mapping notes](docs/blackbaud-mapping.md) describe coverage and the upstream contracts still needed.
 
 ## Build and run
 
@@ -33,7 +33,7 @@ The server binds to `127.0.0.1:50051`. It loads `.env` if present and respects `
 | `hunter` | `hunterschools` | `https://hunterschools.myschoolapp.com` | `America/New_York` |
 | `custom` | `CORVUS_INSTANCE_ID` | `CORVUS_BASE_URL` | `CORVUS_TIMEZONE` |
 
-The `hunter` and `custom` profiles exit at startup until an authorized live upstream is implemented.
+The Hunter profile requires an existing authorized school-web session supplied through `CORVUS_HUNTER_SESSION`, and a separate random local gRPC credential supplied through `CORVUS_GRPC_TOKEN` (at least 32 characters). Supply both through the process environment. Live RPCs require `Authorization: Bearer <local gRPC credential>` on loopback. Session acquisition and refresh remain external. The custom profile requires a separate upstream implementation.
 
 ```sh
 grpcurl -plaintext 127.0.0.1:50051 list

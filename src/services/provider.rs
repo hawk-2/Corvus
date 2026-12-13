@@ -22,6 +22,7 @@ enum Domain {
     Academic,
     Terms,
     Classroom,
+    Assignments,
     Grades,
     Files,
     Unsupported,
@@ -80,8 +81,12 @@ const SERVICES: &[(&str, &[Method])] = &[
     (
         "lmspec.classroom.v1.ClassroomService",
         &[
-            Method::read("GetAssignment", Domain::Classroom, &[]),
-            Method::read("ListAssignments", Domain::Classroom, &["section", "kinds"]),
+            Method::read("GetAssignment", Domain::Assignments, &[]),
+            Method::read(
+                "ListAssignments",
+                Domain::Assignments,
+                &["section", "kinds"],
+            ),
             Method::unsupported("CreateAssignment"),
             Method::unsupported("UpdateAssignment"),
             Method::unsupported("DeleteAssignment"),
@@ -216,6 +221,7 @@ impl ProviderService for ProviderRpc {
         }
 
         let fixture = self.adapter.upstream.fixture_domains();
+        let school_web = self.adapter.upstream.school_web();
         let declarations = || {
             SERVICES.iter().flat_map(|(service, methods)| {
                 methods
@@ -237,7 +243,8 @@ impl ProviderService for ProviderRpc {
                 let domain = declaration.map_or(Domain::Unsupported, |method| method.domain);
                 let available = match domain {
                     Domain::Provider => true,
-                    Domain::Context => fixture.is_some(),
+                    Domain::Context => fixture.is_some() || school_web,
+                    Domain::Assignments => fixture.is_some_and(|f| f.classroom) || school_web,
                     Domain::Academic => fixture.is_some_and(|f| f.academic),
                     Domain::Terms => fixture.is_some_and(|f| f.terms),
                     Domain::Classroom => fixture.is_some_and(|f| f.classroom),
@@ -266,8 +273,13 @@ impl ProviderService for ProviderRpc {
                             .collect(),
                     }),
                     maximum_page_size: list.then_some(crate::pagination::MAX_PAGE_SIZE as u32),
-                    limitation: (support == SupportLevel::Partial)
-                        .then(|| "Synthetic fixture data only".into()),
+                    limitation: (support == SupportLevel::Partial).then(|| {
+                        if school_web {
+                            "Current Hunter session and visible assignment list fields".into()
+                        } else {
+                            "Synthetic fixture data only".into()
+                        }
+                    }),
                     ..Default::default()
                 }
             })

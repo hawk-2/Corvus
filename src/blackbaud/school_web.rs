@@ -25,6 +25,10 @@ impl SchoolWebUpstream {
 
 #[tonic::async_trait]
 impl Upstream for SchoolWebUpstream {
+    fn school_web(&self) -> bool {
+        true
+    }
+
     async fn context(&self) -> Result<Context> {
         let context: Context = self.client.get("/api/webapp/context", &[]).await?;
         if !context

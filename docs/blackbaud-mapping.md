@@ -31,3 +31,8 @@ Lists sort by resource ID and return the exact filtered count for that response.
 SyncService remains unregistered. A snapshot implementation needs a bounded capture lifecycle, scope validation, expiry, and stable reads of the captured resources. Incremental sync additionally needs authoritative change cursors and deletion evidence. Activity feed ticks alone cannot provide those guarantees.
 
 The fixture data includes links and HTML for synthetic content. An authorized live integration must verify actual source identifiers and establish link and HTML handling before exposing institutional content.
+
+
+## Live Hunter context and assignments
+
+The Hunter profile uses the existing session cookie only on the configured Hunter Schools HTTPS origin. It checks its web context for an authenticated user before reading the student assignment list for each lead section. An anonymous context maps to `UNAUTHENTICATED`. The live assignment list provides title, type, due date, and major flag. Detailed instructions, attachments, student state, and submissions are outside this first live increment. The loopback gRPC server requires its own bearer credential for resource calls.

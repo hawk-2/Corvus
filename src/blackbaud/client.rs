@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use reqwest::{
     Client, StatusCode,
-    header::{AUTHORIZATION, HeaderMap, HeaderValue},
+    header::{AUTHORIZATION, COOKIE, HeaderMap, HeaderValue},
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde::de::DeserializeOwned;
@@ -39,6 +39,29 @@ impl BlackbaudClient {
         authorization.set_sensitive(true);
         headers.insert(AUTHORIZATION, authorization);
 
+        Self::with_headers(base_url, headers)
+    }
+
+    pub fn hunter_session(session: SecretString) -> Result<Self> {
+        let value = session.expose_secret();
+        if value.is_empty()
+            || !value
+                .bytes()
+                .all(|b| matches!(b, 0x21 | 0x23..=0x2b | 0x2d..=0x3a | 0x3c..=0x5b | 0x5d..=0x7e))
+        {
+            return Err(Error::Configuration(
+                "Invalid Hunter session credential".into(),
+            ));
+        }
+        let mut cookie = HeaderValue::from_str(&format!("t={value}"))
+            .map_err(|_| Error::Configuration("Invalid Hunter session credential".into()))?;
+        cookie.set_sensitive(true);
+        let mut headers = HeaderMap::new();
+        headers.insert(COOKIE, cookie);
+        Self::with_headers(crate::config::Config::hunter_schools().base_url, headers)
+    }
+
+    fn with_headers(base_url: Url, headers: HeaderMap) -> Result<Self> {
         let http = Client::builder()
             .default_headers(headers)
             .redirect(reqwest::redirect::Policy::none())

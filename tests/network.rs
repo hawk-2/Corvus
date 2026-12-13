@@ -453,3 +453,59 @@ async fn fixture_resources_round_trip_over_grpc() {
         .unwrap()
         .unwrap();
 }
+
+#[tokio::test]
+async fn authenticated_router_rejects_missing_or_wrong_local_credentials() {
+    let fixture = FixtureUpstream::from_json(include_str!("../fixtures/context.json")).unwrap();
+    let adapter = Adapter::new(Config::fixture(), Arc::new(fixture)).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let (shutdown, stop) = oneshot::channel();
+    let synthetic_token = uuid::Uuid::new_v4().simple().to_string();
+    let router =
+        corvus::services::authenticated_router(adapter, synthetic_token.clone().into()).unwrap();
+    let server = tokio::spawn(router.serve_with_incoming_shutdown(
+        TcpListenerStream::new(listener),
+        async {
+            let _ = stop.await;
+        },
+    ));
+    let mut client = AcademicServiceClient::connect(endpoint).await.unwrap();
+    assert_eq!(
+        client
+            .list_sections(ListSectionsRequest::default())
+            .await
+            .unwrap_err()
+            .code(),
+        Code::Unauthenticated
+    );
+    let mut request = tonic::Request::new(ListSectionsRequest::default());
+    request
+        .metadata_mut()
+        .insert("authorization", "Bearer incorrect".parse().unwrap());
+    assert_eq!(
+        client.list_sections(request).await.unwrap_err().code(),
+        Code::Unauthenticated
+    );
+    let mut request = tonic::Request::new(ListSectionsRequest::default());
+    request.metadata_mut().insert(
+        "authorization",
+        format!("Bearer {synthetic_token}").parse().unwrap(),
+    );
+    assert!(
+        !client
+            .list_sections(request)
+            .await
+            .unwrap()
+            .into_inner()
+            .sections
+            .is_empty()
+    );
+    drop(client);
+    shutdown.send(()).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(3), server)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}

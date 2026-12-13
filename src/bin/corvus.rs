@@ -1,7 +1,10 @@
 use std::sync::Arc;
 
 use corvus::{
-    adapter::Adapter, blackbaud::session::FixtureUpstream, config::Config, services::router,
+    adapter::Adapter,
+    blackbaud::{client::BlackbaudClient, school_web::SchoolWebUpstream, session::FixtureUpstream},
+    config::Config,
+    services::{authenticated_router, router},
 };
 
 use tracing_subscriber::EnvFilter;
@@ -16,22 +19,28 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let config = Config::from_env()?;
-    if std::env::var("CORVUS_PROFILE").is_ok_and(|profile| profile != "fixture") {
-        anyhow::bail!("The selected profile requires an authorized live upstream");
-    }
-    let upstream = FixtureUpstream::from_json(include_str!("../../fixtures/context.json"))?;
-
-    let adapter = Adapter::new(config, Arc::new(upstream))?;
+    let profile = std::env::var("CORVUS_PROFILE").unwrap_or_else(|_| "fixture".into());
+    let server = match profile.as_str() {
+        "fixture" => {
+            let upstream = FixtureUpstream::from_json(include_str!("../../fixtures/context.json"))?;
+            router(Adapter::new(config, Arc::new(upstream))?)?
+        }
+        "hunter" | "hunterschools" => {
+            let session = std::env::var("CORVUS_HUNTER_SESSION")
+                .map_err(|_| anyhow::anyhow!("Hunter requires CORVUS_HUNTER_SESSION"))?;
+            let grpc_token = std::env::var("CORVUS_GRPC_TOKEN")
+                .map_err(|_| anyhow::anyhow!("Hunter requires CORVUS_GRPC_TOKEN"))?;
+            let client = BlackbaudClient::hunter_session(session.into())?;
+            let adapter = Adapter::new(config, Arc::new(SchoolWebUpstream::new(client)))?;
+            authenticated_router(adapter, grpc_token.into())?
+        }
+        _ => anyhow::bail!("The selected profile requires an authorized live upstream"),
+    };
 
     let address = "127.0.0.1:50051".parse()?;
+    tracing::info!(%address, %profile, "Corvus listening");
 
-    tracing::info!(
-        %address,
-        version = env!("CARGO_PKG_VERSION"),
-        "Corvus listening in fixture mode"
-    );
-
-    router(adapter)?
+    server
         .serve_with_shutdown(address, async {
             let _ = tokio::signal::ctrl_c().await;
         })

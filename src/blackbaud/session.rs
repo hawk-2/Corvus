@@ -33,6 +33,10 @@ pub trait Upstream: Send + Sync {
         Err(Error::Unsupported("Files unavailable".into()))
     }
 
+    fn school_web(&self) -> bool {
+        false
+    }
+
     fn fixture(&self) -> bool {
         false
     }

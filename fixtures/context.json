@@ -1,0 +1,32 @@
+{
+  "UserInfo": {
+    "UserId": 7
+  },
+  "Groups": [
+    {
+      "GroupName": "Advanced Mathematics",
+      "SectionId": 101,
+      "LeadSectionId": 101,
+      "Category": "Mathematics",
+      "OwnerName": "Example Instructor"
+    },
+    {
+      "GroupName": "Computer Science",
+      "SectionId": 102,
+      "LeadSectionId": 102,
+      "Category": "Technology"
+    },
+    {
+      "GroupName": "Physics",
+      "SectionId": 103,
+      "LeadSectionId": 103,
+      "Category": "Science"
+    },
+    {
+      "GroupName": "School Wide",
+      "SectionId": 999,
+      "LeadSectionId": 999,
+      "Category": "School Wide"
+    }
+  ]
+}

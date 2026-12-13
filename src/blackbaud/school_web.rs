@@ -107,13 +107,15 @@ impl Upstream for SchoolWebUpstream {
         let student = student_id.to_string();
         let mut grades = Vec::new();
         let mut seen = BTreeSet::new();
+        let mut accessed = false;
+        let mut denied = false;
         for section in Self::lead_sections(&context) {
             let section_param = section.to_string();
             if section_id.is_some_and(|id| id != section_param) {
                 continue;
             }
             for period in self.marking_periods(section).await? {
-                let rows: Vec<GradebookAssignment> = self
+                let response = self
                     .client
                     .get(
                         "/api/gradebook/AssignmentPerformanceStudent",
@@ -123,7 +125,18 @@ impl Upstream for SchoolWebUpstream {
                             ("studentId", &student),
                         ],
                     )
-                    .await?;
+                    .await;
+                let rows: Vec<GradebookAssignment> = match response {
+                    Ok(rows) => {
+                        accessed = true;
+                        rows
+                    }
+                    Err(Error::PermissionDenied) => {
+                        denied = true;
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
                 for row in rows {
                     if !seen.insert(row.assignment_index_id) {
                         return Err(Error::InvalidResponse(
@@ -135,6 +148,9 @@ impl Upstream for SchoolWebUpstream {
                     grades.push(grade);
                 }
             }
+        }
+        if denied && !accessed {
+            return Err(Error::PermissionDenied);
         }
         Ok(grades)
     }
@@ -495,14 +511,14 @@ mod tests {
                     {"GroupName": "Science", "LeadSectionId": 102, "Category": "Science"}
                 ]
             })))
-            .expect(3)
+            .expect(4)
             .mount(&server)
             .await;
         Mock::given(path("/api/datadirect/GradeBookMarkingPeriodList"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!([
                 {"MarkingPeriodId": 501, "MarkingPeriodDescription": "Term one"}
             ])))
-            .expect(4)
+            .expect(6)
             .mount(&server)
             .await;
         Mock::given(path("/api/gradebook/AssignmentPerformanceStudent"))
@@ -512,7 +528,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!([
                 {"AssignmentIndexId": 701, "Points": 0, "MaxPoints": 100}
             ])))
-            .expect(1)
+            .expect(2)
             .mount(&server)
             .await;
         Mock::given(path("/api/gradebook/AssignmentPerformanceStudent"))
@@ -520,7 +536,7 @@ mod tests {
             .and(query_param("sectionId", "102"))
             .and(query_param("markingPeriodId", "501"))
             .respond_with(ResponseTemplate::new(403))
-            .expect(1)
+            .expect(2)
             .mount(&server)
             .await;
         let upstream =
@@ -536,6 +552,10 @@ mod tests {
             upstream.section_grades(Some("102")).await,
             Err(Error::PermissionDenied)
         ));
+        let visible = upstream.section_grades(None).await.unwrap();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].section_id, 101);
+        assert_eq!(visible[0].points, Some(0.0));
     }
 
     #[tokio::test]

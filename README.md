@@ -6,6 +6,7 @@
 [![Protocol](https://img.shields.io/badge/protocol-gRPC-blue)](https://grpc.io/)
 [![Schema](https://img.shields.io/badge/schema-LMSpec-8957e5)](https://github.com/hawk-2/LMSpec)
 [![Version](https://img.shields.io/badge/version-0.1.0-8957e5)]()
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 Corvus translates Blackbaud learning management resources into standardized [LMSpec](https://github.com/hawk-2/LMSpec) resources, exposing a strongly typed, provider-independent gRPC interface.
 
@@ -280,6 +281,12 @@ Credentials, session information, and private educational records must not be co
 
 - [LMSpec](https://github.com/hawk-2/LMSpec) — Learning Management Specification.
 - **Talon** — LMSpec-native learning management and intelligent academic scheduling platform.
+
+## License
+
+Corvus is licensed under the [MIT License](LICENSE).
+
+Copyright (c) 2026 Hawk²
 
 ## Disclaimer
 

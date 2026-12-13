@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 description = "Blackbaud interoperability adapter for LMSpec"
 license = "MIT"
+repository = "https://github.com/hawk-2/Corvus"
+readme = "README.md"
+keywords = ["lmspec", "blackbaud", "grpc", "lms", "education"]
+categories = ["api-bindings", "education"]
 
 [lib]
 name = "corvus"

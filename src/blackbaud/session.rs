@@ -6,7 +6,7 @@ use crate::{
         classroom::{
             AnnouncementRow, AssignmentDetail, ClassroomData, StudentDetail, TopicItem, TopicRow,
         },
-        extras::{AcademicData, FileRow, GradeRow, MarkingPeriod},
+        extras::{AcademicData, FileRow, GradeRow, MarkingPeriod, SectionInfo},
     },
     error::{Error, Result},
 };
@@ -17,6 +17,10 @@ pub trait Upstream: Send + Sync {
 
     async fn academic(&self) -> Result<AcademicData> {
         Err(Error::Unsupported("Academic details unavailable".into()))
+    }
+
+    async fn section_info(&self) -> Result<Vec<SectionInfo>> {
+        Ok(self.academic().await?.section_info)
     }
 
     async fn terms(&self) -> Result<Vec<MarkingPeriod>> {

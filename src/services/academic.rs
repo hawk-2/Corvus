@@ -60,8 +60,8 @@ impl AcademicRpc {
     }
 
     async fn sections(&self) -> Result<Vec<Section>, Status> {
-        let details = match self.adapter.upstream.academic().await {
-            Ok(data) => data.section_info,
+        let details = match self.adapter.upstream.section_info().await {
+            Ok(details) => details,
             Err(crate::error::Error::Unsupported(_)) => Vec::new(),
             Err(error) => return Err(error.into()),
         };

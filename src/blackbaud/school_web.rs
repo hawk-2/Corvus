@@ -10,7 +10,10 @@ use crate::{
                 SchoolAnnouncement, SchoolTopicItem, SchoolTopicRow, SectionAssignmentRow,
                 StudentDetail, TopicItem, TopicRow,
             },
-            extras::{GradeRow, GradebookAssignment, GradebookPeriod, MarkingPeriod},
+            extras::{
+                GradeRow, GradebookAssignment, GradebookPeriod, MarkingPeriod, SchoolSectionInfo,
+                SectionInfo,
+            },
         },
         session::Upstream,
     },
@@ -45,6 +48,33 @@ impl Upstream for SchoolWebUpstream {
             return Err(Error::Unauthenticated);
         }
         Ok(context)
+    }
+
+    async fn section_info(&self) -> Result<Vec<SectionInfo>> {
+        let context = self.context().await?;
+        let mut details = Vec::new();
+        for section_id in Self::lead_sections(&context) {
+            let rows: Vec<SchoolSectionInfo> = self
+                .client
+                .get(
+                    "/api/datadirect/SectionInfoView/",
+                    &[
+                        ("format", "json"),
+                        ("sectionId", &section_id.to_string()),
+                        ("associationId", "1"),
+                    ],
+                )
+                .await?;
+            if let Some(row) = rows.into_iter().next() {
+                details.push(SectionInfo {
+                    section_id,
+                    identifier: row.identifier.map(|value| safe_title(&value)),
+                    room: row.room.map(|value| safe_title(&value)),
+                    description: None,
+                });
+            }
+        }
+        Ok(details)
     }
 
     async fn terms(&self) -> Result<Vec<MarkingPeriod>> {
@@ -506,6 +536,34 @@ mod tests {
             upstream.section_grades(Some("102")).await,
             Err(Error::PermissionDenied)
         ));
+    }
+
+    #[tokio::test]
+    async fn section_info_preserves_provider_room_and_identifier() {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/webapp/context"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "UserInfo": {"UserId": 7},
+                "Groups": [{"GroupName": "Math", "LeadSectionId": 101, "Category": "Mathematics"}]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/datadirect/SectionInfoView/"))
+            .and(query_param("sectionId", "101"))
+            .and(query_param("associationId", "1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {"Identifier": "MATH-A", "Room": "Room 12"}
+            ])))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let upstream =
+            SchoolWebUpstream::new(BlackbaudClient::local_mock(server.uri().parse().unwrap()));
+        let details = upstream.section_info().await.unwrap();
+        assert_eq!(details[0].section_id, 101);
+        assert_eq!(details[0].identifier.as_deref(), Some("MATH-A"));
+        assert_eq!(details[0].room.as_deref(), Some("Room 12"));
     }
 
     #[test]

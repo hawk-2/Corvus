@@ -122,3 +122,10 @@ impl GradebookAssignment {
         }
     }
 }
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct SchoolSectionInfo {
+    pub identifier: Option<String>,
+    pub room: Option<String>,
+}

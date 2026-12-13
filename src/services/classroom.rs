@@ -270,9 +270,54 @@ impl ClassroomService for ClassroomRpc {
 
     async fn update_student_progress(
         &self,
-        _: Request<UpdateStudentProgressRequest>,
+        request: Request<UpdateStudentProgressRequest>,
     ) -> Result<Response<UpdateStudentProgressResponse>, Status> {
-        unsupported!("UpdateStudentProgress")
+        let request = request.into_inner();
+        super::tasks::write_controls(
+            request.expected_etag.as_deref(),
+            request.request_id.as_deref(),
+        )?;
+        let code = super::tasks::progress_code(request.progress)?;
+        required(
+            &self.adapter,
+            request.r#ref.as_ref(),
+            Kind::StudentAssignment,
+        )?;
+        let reference = request
+            .r#ref
+            .as_ref()
+            .ok_or_else(|| Status::invalid_argument("Missing reference"))?;
+        let (assignment, student) = reference
+            .resource_id
+            .split_once(':')
+            .and_then(|(assignment, student)| {
+                Some((
+                    assignment.parse::<i64>().ok()?,
+                    student.parse::<i64>().ok()?,
+                ))
+            })
+            .filter(|(assignment, student)| *assignment > 0 && *student > 0)
+            .ok_or_else(|| Status::invalid_argument("Invalid student assignment identifier"))?;
+        let current = self.adapter.current_user_ref().await?;
+        if current.resource_id != student.to_string() {
+            return Err(Status::permission_denied(
+                "Student progress belongs to another user",
+            ));
+        }
+        let (mut item, _) = self
+            .student_assignments()
+            .await?
+            .into_iter()
+            .find(|(item, _)| super::reference(&item.metadata) == Some(reference))
+            .ok_or_else(|| Status::not_found("Student assignment not found"))?;
+        self.adapter
+            .upstream
+            .update_student_progress(assignment, student, code)
+            .await?;
+        item.progress = request.progress;
+        Ok(Response::new(UpdateStudentProgressResponse {
+            student_assignment: Some(item),
+        }))
     }
 
     async fn get_submission(

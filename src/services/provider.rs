@@ -25,6 +25,8 @@ enum Domain {
     Assignments,
     StudentAssignments,
     SectionContent,
+    Tasks,
+    ProgressWrites,
     Grades,
     Files,
     Unsupported,
@@ -106,7 +108,7 @@ const SERVICES: &[(&str, &[Method])] = &[
                     "exempt",
                 ],
             ),
-            Method::unsupported("UpdateStudentProgress"),
+            Method::read("UpdateStudentProgress", Domain::ProgressWrites, &[]),
             Method::read("GetSubmission", Domain::Classroom, &[]),
             Method::read(
                 "ListSubmissions",
@@ -151,6 +153,20 @@ const SERVICES: &[(&str, &[Method])] = &[
             Method::read("GetFile", Domain::Files, &[]),
             Method::read("DownloadFile", Domain::Files, &[]),
             Method::unsupported("UploadFile"),
+        ],
+    ),
+    (
+        "lmspec.tasks.v1.TaskService",
+        &[
+            Method::read("GetPersonalTask", Domain::Tasks, &[]),
+            Method::read(
+                "ListPersonalTasks",
+                Domain::Tasks,
+                &["owner", "section", "progress_statuses"],
+            ),
+            Method::read("CreatePersonalTask", Domain::Tasks, &[]),
+            Method::read("UpdatePersonalTask", Domain::Tasks, &[]),
+            Method::read("DeletePersonalTask", Domain::Tasks, &[]),
         ],
     ),
 ];
@@ -252,6 +268,8 @@ impl ProviderService for ProviderRpc {
                     Domain::Academic => fixture.is_some_and(|f| f.academic),
                     Domain::Terms => fixture.is_some_and(|f| f.terms) || school_web,
                     Domain::Classroom => fixture.is_some_and(|f| f.classroom),
+                    Domain::Tasks => fixture.is_some() || school_web,
+                    Domain::ProgressWrites => fixture.is_some_and(|f| f.classroom) || school_web,
                     Domain::Grades => fixture.is_some_and(|f| f.grades) || school_web,
                     Domain::Files => fixture.is_some_and(|f| f.files),
                     Domain::Unsupported => false,
@@ -262,6 +280,15 @@ impl ProviderService for ProviderRpc {
                     (true, _) => SupportLevel::Partial,
                 };
                 let list = available && declaration.is_some_and(|m| m.name.starts_with("List"));
+                let writable_fields: Option<&[&str]> = match declaration.map(|m| m.name) {
+                    Some("CreatePersonalTask") if school_web => Some(&["title", "due_at"]),
+                    Some("CreatePersonalTask" | "UpdatePersonalTask") => {
+                        Some(&["title", "section", "due_at", "progress"])
+                    }
+                    Some("UpdateStudentProgress") => Some(&["progress"]),
+                    Some("DeletePersonalTask") => Some(&[]),
+                    _ => None,
+                };
                 MethodCapability {
                     method: name,
                     support: support as i32,
@@ -285,6 +312,17 @@ impl ProviderService for ProviderRpc {
                             })
                             .collect(),
                     }),
+                    writable_fields: writable_fields.filter(|_| available).map(|fields| {
+                        prost_types::FieldMask {
+                            paths: fields.iter().map(|field| (*field).into()).collect(),
+                        }
+                    }),
+                    supports_idempotency: writable_fields.filter(|_| available).map(|_| false),
+                    concurrency: if available && writable_fields.is_some() {
+                        ConcurrencySupport::None as i32
+                    } else {
+                        ConcurrencySupport::Unspecified as i32
+                    },
                     maximum_page_size: list.then_some(crate::pagination::MAX_PAGE_SIZE as u32),
                     limitation: (support == SupportLevel::Partial).then(|| {
                         if school_web {

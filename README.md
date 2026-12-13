@@ -10,11 +10,12 @@ The upstream layer reads typed Blackbaud-shaped data. The mapping layer converts
 |---|---|
 | ProviderService | GetProviderInfo, GetConnectionInfo, GetCapabilities |
 | AcademicService | GetCurrentUser, GetUser, GetTerm, ListTerms, GetCourse, ListCourses, GetSection, ListSections, GetEnrollment, ListEnrollments |
-| ClassroomService | GetAssignment, ListAssignments, GetStudentAssignment, ListStudentAssignments, GetSubmission, ListSubmissions, ListTopics, ListMaterials, ListAnnouncements |
+| ClassroomService | GetAssignment, ListAssignments, GetStudentAssignment, ListStudentAssignments, GetSubmission, ListSubmissions, ListTopics, ListMaterials, ListAnnouncements, UpdateStudentProgress |
 | AssessmentService | GetGrade, ListGrades |
 | FileService | GetFile, DownloadFile |
+| TaskService | GetPersonalTask, ListPersonalTasks, CreatePersonalTask, UpdatePersonalTask, DeletePersonalTask |
 
-The table shows fixture coverage. The Hunter profile also supports live current-user, course, section, marking-period, assignment, student assignment, topic, material, and announcement reads. Grade reads depend on gradebook visibility for the authenticated session. Organization, discussion, rubric, and mutation RPCs on the registered services return `UNIMPLEMENTED`. SyncService and WorkloadService are unregistered. `GetCapabilities` reports supported filters and page limits. The [mapping notes](docs/blackbaud-mapping.md) describe coverage and the upstream contracts still needed.
+The table shows fixture coverage. The Hunter profile also supports live current-user, course, section, marking-period, assignment, student assignment, topic, material, and announcement reads. Grade reads depend on gradebook visibility for the authenticated session. Organization, discussion, rubric, teacher assignment, grade, submission, and file upload RPCs on the registered services return `UNIMPLEMENTED`. SyncService and WorkloadService are unregistered. `GetCapabilities` reports supported filters and page limits. The [mapping notes](docs/blackbaud-mapping.md) describe coverage and the upstream contracts still needed.
 
 ## Build and run
 

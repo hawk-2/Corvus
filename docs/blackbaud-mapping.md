@@ -1,6 +1,6 @@
 # Blackbaud mapping
 
-The local LMSpec checkout and Corvus’s Git dependency matched at `5e05aaae72a93c291dcbd4acba0f180077579a33`. Bromine’s `client.rs`, `models.rs`, `json.rs`, and `text.rs` informed the mappings. Corvus uses its own typed wire structs. The fixture groups captures and supplies explicit stable IDs or request context where Bromine’s reader did not establish them.
+Bromine’s `client.rs`, `models.rs`, `json.rs`, and `text.rs` informed the mappings. Corvus uses its own typed wire structs. The fixture groups captures and supplies explicit stable IDs or request context where Bromine’s reader did not establish them.
 
 | Bromine read path | Corvus mapping and limits |
 |---|---|
@@ -8,7 +8,7 @@ The local LMSpec checkout and Corvus’s Git dependency matched at `5e05aaae72a9
 | Section info and gradebook marking periods | Marking-period IDs and descriptions map to section-scoped grading-period Terms. Section duration labels and dates alone do not establish a term ID. No school-wide term hierarchy or Section.term relationship is inferred. |
 | Section roster | Fixture user IDs link Users and Enrollments. Teacher type and explicit student enrollment type establish recognized roles. The inspected roster reader exposes names and role labels, so live roster identity is still unverified. |
 | Class assignments and student assignment details | `AssignmentIndexId` identifies the section-facing LMSpec Assignment and joins grade and student records. `AssignmentId` is a separate Blackbaud identifier used by Bromine for task linkage. Corvus retains the provider type and maps common type names. Assignment descriptions keep their HTML content block. A true dropbox flag establishes file support. It leaves the requirement and attempt count unknown. |
-| Assignment center and per-student detail | The detail status takes precedence. Center status is disregarded when detail is absent in Missing, Overdue, or DueToday buckets, where Bromine observed stale statuses. Codes −1, 0, and 1 map to not started, in progress, and completed. Overdue and graded leave progress unspecified. Missing and late require explicit flags. Personal tasks have no assignment mapping. |
+| Assignment center and per-student detail | The detail status takes precedence. Center status is disregarded when detail is absent in Missing, Overdue, or DueToday buckets, where Bromine observed stale statuses. Codes −1, 0, and 1 map to not started, in progress, and completed. Overdue and graded leave progress unspecified. Missing and late require explicit flags. Personal tasks are exposed separately through TaskService. |
 | Submission results | A valid last-submit timestamp establishes submitted status. A saved timestamp alone leaves status unspecified. The latest submission link requires a unique latest submitted timestamp. The fixture supplies submission IDs. Bromine’s submission reader does not expose IDs, attempts, or return times. |
 | Student gradebook | A student-visible points value yields a published grade. Exempt grades suppress points, including provider placeholders. Zero and extra credit are preserved. Counted status comes from the wire indicator or explicit exemption. Feedback-only rows keep unspecified grade status. Corvus omits ungraded rows without feedback and preserves points units. Withheld, draft, textual, and pass/fail grade semantics remain unverified. |
 | Section topics and topic content | Topic index IDs identify topic instances. Fixture parent IDs express hierarchy. Topic content becomes Material with HTML, a file block, or an approved synthetic hyperlink. Hunter exposes `ContentIndexId` for individual items. Live material IDs pair the topic index and the content index to scope identity to the visible topic. Items without a positive content index are omitted. |
@@ -42,3 +42,12 @@ Hunter marking periods come from the visible lead sections. Gradebook requests a
 
 
 Live content reads use section topics, topic content, and section announcements visible to the signed-in session. HTML keeps structural and emphasis tags and drops attributes, links, images, scripts, and styles. File paths and download URLs remain outside the live responses. Live topic hierarchy, link and file metadata, roster identity, historical assignment completeness, and assignment details still require additional coverage.
+
+
+## Personal task writes
+
+Corvus assigns personal tasks a separate resource kind and uses the upstream task ID. The authenticated context supplies the owner. The assignment center is checked for a matching personal-task row before any update or deletion. Creates on Hunter require a title and due time and begin at not started. Updates can change the title, section, deadline, or progress. The Hunter school-web API requires an unambiguous local minute for deadlines and preserves an existing assignment linkage unless the task is moved to a different section or unlinked. Rich content, priority, and completion time are unavailable through this provider interface.
+
+Blackbaud does not expose atomic preconditions or durable request deduplication on these routes. Corvus advertises this and rejects ETag and request-ID controls. A client that loses a write response should reread before deciding whether to issue another write. Fixture task state is in memory and shared across requests to the fixture adapter.
+
+Student progress writes check the resource owner against the authenticated context and verify the assignment remains visible. For completion, Corvus checks whether Hunter requires a file submission and whether it records a submission time. Unknown submission policy or an unsubmitted dropbox blocks completion. Submission content is excluded from these checks. Teacher assignment writes remain outside this contract.

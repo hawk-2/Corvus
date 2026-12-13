@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use reqwest::{
-    Client, StatusCode,
+    Client, Method, StatusCode,
     header::{AUTHORIZATION, COOKIE, HeaderMap, HeaderValue},
 };
 use secrecy::{ExposeSecret, SecretString};
@@ -86,6 +86,35 @@ impl BlackbaudClient {
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, &str)]) -> Result<T> {
+        let response = self.http.get(self.url(path)?).query(query).send().await?;
+        Ok(serde_json::from_slice(
+            &Self::response_bytes(response).await?,
+        )?)
+    }
+
+    pub(super) async fn school_write(
+        &self,
+        method: Method,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<Vec<u8>> {
+        let url = self.url(path)?;
+        let token: String = self.get("/api/security/csrftoken", &[]).await?;
+        let mut token = HeaderValue::from_str(&token)
+            .map_err(|_| Error::InvalidResponse("Invalid write verification token".into()))?;
+        token.set_sensitive(true);
+        let response = self
+            .http
+            .request(method, url)
+            .header("RequestVerificationToken", token)
+            .header("X-Requested-With", "XMLHttpRequest")
+            .json(body)
+            .send()
+            .await?;
+        Self::response_bytes(response).await
+    }
+
+    fn url(&self, path: &str) -> Result<Url> {
         let url = self
             .base_url
             .join(path)
@@ -100,8 +129,10 @@ impl BlackbaudClient {
             ));
         }
 
-        let response = self.http.get(url).query(query).send().await?;
+        Ok(url)
+    }
 
+    async fn response_bytes(response: reqwest::Response) -> Result<Vec<u8>> {
         match response.status() {
             StatusCode::UNAUTHORIZED => return Err(Error::Unauthenticated),
 
@@ -120,8 +151,7 @@ impl BlackbaudClient {
             _ => {}
         }
 
-        let bytes = response.bytes().await?;
-        Ok(serde_json::from_slice(&bytes)?)
+        Ok(response.bytes().await?.to_vec())
     }
 }
 

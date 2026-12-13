@@ -48,7 +48,7 @@ pub struct StudentDetail {
     pub submission_results: Vec<SubmissionResult>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct AssignmentGrade {
     #[serde(default, deserialize_with = "optional_integer")]
@@ -192,32 +192,32 @@ pub struct CenterAssignmentRow {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "PascalCase")]
-pub struct AssignmentCenter {
+#[serde(rename_all = "PascalCase", bound(deserialize = "T: Deserialize<'de>"))]
+pub struct AssignmentCenter<T = CenterAssignmentRow> {
     #[serde(default)]
-    pub missing: Vec<CenterAssignmentRow>,
+    pub missing: Vec<T>,
     #[serde(default)]
-    pub overdue: Vec<CenterAssignmentRow>,
+    pub overdue: Vec<T>,
     #[serde(default)]
-    pub due_today: Vec<CenterAssignmentRow>,
+    pub due_today: Vec<T>,
     #[serde(default)]
-    pub due_tomorrow: Vec<CenterAssignmentRow>,
+    pub due_tomorrow: Vec<T>,
     #[serde(default)]
-    pub due_this_week: Vec<CenterAssignmentRow>,
+    pub due_this_week: Vec<T>,
     #[serde(default)]
-    pub due_next_week: Vec<CenterAssignmentRow>,
+    pub due_next_week: Vec<T>,
     #[serde(default)]
-    pub due_after_next_week: Vec<CenterAssignmentRow>,
+    pub due_after_next_week: Vec<T>,
     #[serde(default)]
-    pub past_this_week: Vec<CenterAssignmentRow>,
+    pub past_this_week: Vec<T>,
     #[serde(default)]
-    pub past_last_week: Vec<CenterAssignmentRow>,
+    pub past_last_week: Vec<T>,
     #[serde(default)]
-    pub past_before_last_week: Vec<CenterAssignmentRow>,
+    pub past_before_last_week: Vec<T>,
 }
 
-impl AssignmentCenter {
-    pub fn buckets(self) -> [(&'static str, Vec<CenterAssignmentRow>); 10] {
+impl<T> AssignmentCenter<T> {
+    pub fn buckets(self) -> [(&'static str, Vec<T>); 10] {
         [
             ("Missing", self.missing),
             ("Overdue", self.overdue),

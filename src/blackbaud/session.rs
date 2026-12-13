@@ -1,4 +1,7 @@
+use super::tasks::{NewTask, TaskPatch, TaskRow};
 use serde::Deserialize;
+use std::{collections::BTreeMap, sync::Arc};
+use tokio::sync::Mutex;
 
 use crate::{
     blackbaud::models::{
@@ -71,6 +74,34 @@ pub trait Upstream: Send + Sync {
         Err(Error::Unsupported("Files unavailable".into()))
     }
 
+    async fn personal_tasks(&self) -> Result<Vec<TaskRow>> {
+        Err(Error::Unsupported("Personal tasks unavailable".into()))
+    }
+
+    async fn create_task(&self, _: NewTask) -> Result<TaskRow> {
+        Err(Error::Unsupported(
+            "Personal task creation unavailable".into(),
+        ))
+    }
+
+    async fn update_task(&self, _: i64, _: TaskPatch) -> Result<TaskRow> {
+        Err(Error::Unsupported(
+            "Personal task update unavailable".into(),
+        ))
+    }
+
+    async fn delete_task(&self, _: i64) -> Result<()> {
+        Err(Error::Unsupported(
+            "Personal task deletion unavailable".into(),
+        ))
+    }
+
+    async fn update_student_progress(&self, _: i64, _: i64, _: i64) -> Result<()> {
+        Err(Error::Unsupported(
+            "Student progress updates unavailable".into(),
+        ))
+    }
+
     fn school_web(&self) -> bool {
         false
     }
@@ -93,6 +124,13 @@ pub struct FixtureDomains {
     pub files: bool,
 }
 
+#[derive(Default)]
+struct FixtureWrites {
+    last_task_id: i64,
+    tasks: BTreeMap<i64, TaskRow>,
+    progress: BTreeMap<(i64, i64), i64>,
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 pub struct FixtureUpstream {
@@ -102,6 +140,8 @@ pub struct FixtureUpstream {
     classroom: Option<ClassroomData>,
     grades: Option<Vec<GradeRow>>,
     files: Option<Vec<FileRow>>,
+    #[serde(skip)]
+    writes: Arc<Mutex<FixtureWrites>>,
 }
 
 impl FixtureUpstream {
@@ -112,6 +152,7 @@ impl FixtureUpstream {
             classroom: None,
             grades: None,
             files: None,
+            writes: Arc::default(),
         }
     }
 
@@ -148,6 +189,112 @@ impl Upstream for FixtureUpstream {
         self.files
             .clone()
             .ok_or_else(|| Error::Unsupported("Files unavailable".into()))
+    }
+
+    async fn personal_tasks(&self) -> Result<Vec<TaskRow>> {
+        Ok(self.writes.lock().await.tasks.values().cloned().collect())
+    }
+
+    async fn create_task(&self, task: NewTask) -> Result<TaskRow> {
+        let owner_id = self
+            .context
+            .user_info
+            .as_ref()
+            .and_then(|user| user.user_id)
+            .filter(|id| *id > 0)
+            .ok_or(Error::Unauthenticated)?;
+        let mut writes = self.writes.lock().await;
+        writes.last_task_id += 1;
+        let row = TaskRow {
+            id: writes.last_task_id,
+            owner_id,
+            title: task.title,
+            section_id: task.section_id,
+            due_at: task.due_at,
+            status: Some(task.status),
+            assigned_at: None,
+            linked_assignment_id: None,
+        };
+        writes.tasks.insert(row.id, row.clone());
+        Ok(row)
+    }
+
+    async fn update_task(&self, id: i64, patch: TaskPatch) -> Result<TaskRow> {
+        let mut writes = self.writes.lock().await;
+        let row = writes.tasks.get_mut(&id).ok_or(Error::NotFound)?;
+        patch.apply(row);
+        Ok(row.clone())
+    }
+
+    async fn delete_task(&self, id: i64) -> Result<()> {
+        self.writes
+            .lock()
+            .await
+            .tasks
+            .remove(&id)
+            .ok_or(Error::NotFound)?;
+        Ok(())
+    }
+
+    async fn student_assignments(&self) -> Result<(Vec<AssignmentDetail>, Vec<StudentDetail>)> {
+        let mut data = self.classroom().await?;
+        let writes = self.writes.lock().await;
+        for row in &mut data.student_details {
+            if let Some(status) = writes
+                .progress
+                .get(&(row.assignment_index_id, row.student_user_id))
+            {
+                row.assignment_grade
+                    .get_or_insert_with(Default::default)
+                    .assignment_status_type = Some(*status);
+            }
+        }
+        Ok((data.assignments, data.student_details))
+    }
+
+    async fn update_student_progress(
+        &self,
+        assignment: i64,
+        student: i64,
+        status: i64,
+    ) -> Result<()> {
+        if self
+            .context
+            .user_info
+            .as_ref()
+            .and_then(|user| user.user_id)
+            != Some(student)
+        {
+            return Err(Error::PermissionDenied);
+        }
+        let data = self
+            .classroom
+            .as_ref()
+            .ok_or_else(|| Error::Unsupported("Classroom data unavailable".into()))?;
+        let row = data
+            .student_details
+            .iter()
+            .find(|row| row.assignment_index_id == assignment && row.student_user_id == student)
+            .ok_or(Error::NotFound)?;
+        if status == 1
+            && data.assignments.iter().any(|item| {
+                item.assignment_index_id == assignment && item.dropbox_ind == Some(true)
+            })
+            && !row.submission_results.iter().any(|result| {
+                result
+                    .last_submit_date
+                    .as_ref()
+                    .is_some_and(|date| !date.trim().is_empty())
+            })
+        {
+            return Err(Error::FailedPrecondition);
+        }
+        self.writes
+            .lock()
+            .await
+            .progress
+            .insert((assignment, student), status);
+        Ok(())
     }
 
     fn fixture(&self) -> bool {

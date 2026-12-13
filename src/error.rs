@@ -15,6 +15,9 @@ pub enum Error {
     #[error("Permission denied")]
     PermissionDenied,
 
+    #[error("The resource does not meet the operation preconditions")]
+    FailedPrecondition,
+
     #[error("Resource not found")]
     NotFound,
 
@@ -49,6 +52,10 @@ impl From<Error> for Status {
             Error::Unauthenticated => Status::unauthenticated("Authentication required"),
 
             Error::PermissionDenied => Status::permission_denied("Permission denied"),
+
+            Error::FailedPrecondition => Status::failed_precondition(
+                "The resource does not meet the operation preconditions",
+            ),
 
             Error::NotFound => Status::not_found("Resource not found"),
 

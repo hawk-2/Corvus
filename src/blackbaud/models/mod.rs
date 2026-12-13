@@ -86,7 +86,7 @@ fn optional_number<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Er
     Ok(number.filter(|n| n.is_finite() && *n != MISSING_NUMBER as f64))
 }
 
-fn provider_flag<'de, D: Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+pub(super) fn provider_flag<'de, D: Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
     let value = Value::deserialize(d)?;
     Ok(match value {
         Value::Bool(b) => Some(b),

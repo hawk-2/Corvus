@@ -4,6 +4,7 @@ pub mod classroom;
 pub mod files;
 pub mod provider;
 pub mod sync;
+pub mod tasks;
 
 use lmspec::common::v1::{ResourceKind, ResourceMetadata, ResourceRef};
 use tonic::Status;
@@ -130,6 +131,7 @@ fn build_router(
         classroom::v1::classroom_service_server::ClassroomServiceServer,
         files::v1::file_service_server::FileServiceServer,
         provider::v1::provider_service_server::ProviderServiceServer,
+        tasks::v1::task_service_server::TaskServiceServer,
     };
 
     let mut reflection = tonic_reflection::server::Builder::configure()
@@ -160,7 +162,11 @@ fn build_router(
             interceptor.clone(),
         ))
         .add_service(FileServiceServer::with_interceptor(
-            files::FileRpc::new(adapter),
+            files::FileRpc::new(adapter.clone()),
+            interceptor.clone(),
+        ))
+        .add_service(TaskServiceServer::with_interceptor(
+            tasks::TaskRpc::new(adapter),
             interceptor,
         )))
 }

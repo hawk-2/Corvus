@@ -1,3 +1,8 @@
+use super::tasks::{CenterTaskRow, NewTask, TaskPatch, TaskRow};
+use chrono::{DateTime, Timelike, Utc};
+use reqwest::Method;
+use serde::Deserialize;
+use serde_json::json;
 use std::collections::BTreeSet;
 
 use crate::{
@@ -23,11 +28,15 @@ use crate::{
 /// Read-only school web routes for an externally authorized transport.
 pub struct SchoolWebUpstream {
     client: BlackbaudClient,
+    task_writes: tokio::sync::Mutex<()>,
 }
 
 impl SchoolWebUpstream {
     pub fn new(client: BlackbaudClient) -> Self {
-        Self { client }
+        Self {
+            client,
+            task_writes: tokio::sync::Mutex::new(()),
+        }
     }
 }
 
@@ -48,6 +57,193 @@ impl Upstream for SchoolWebUpstream {
             return Err(Error::Unauthenticated);
         }
         Ok(context)
+    }
+
+    async fn personal_tasks(&self) -> Result<Vec<TaskRow>> {
+        let owner_id = self.owner().await?;
+        self.task_rows(owner_id).await
+    }
+
+    async fn create_task(&self, task: NewTask) -> Result<TaskRow> {
+        if task.section_id.is_some() || task.status != -1 {
+            return Err(Error::Unsupported(
+                "Hunter task creation supports a title and due date".into(),
+            ));
+        }
+        let owner_id = self.owner().await?;
+        let due_at = task
+            .due_at
+            .as_deref()
+            .ok_or(Error::FailedPrecondition)
+            .and_then(school_due)?;
+        let assigned = Utc::now()
+            .with_timezone(&chrono_tz::America::New_York)
+            .format("%m/%d/%Y %I:%M %p")
+            .to_string();
+        let reply = self
+            .client
+            .school_write(
+                Method::POST,
+                "/api/UserTask/Edit/",
+                &json!({
+                    "ShortDescription": task.title,
+                    "DueDate": due_at,
+                    "AssignedDate": assigned,
+                    "TaskStatus": -1,
+                    "UserId": owner_id,
+                }),
+            )
+            .await?;
+        let id: i64 = serde_json::from_slice(&reply)?;
+        if id <= 0 {
+            return Err(Error::InvalidResponse("Invalid created task ID".into()));
+        }
+        Ok(TaskRow {
+            id,
+            owner_id,
+            title: task.title,
+            section_id: None,
+            due_at: task.due_at,
+            status: Some(-1),
+            assigned_at: Some(assigned),
+            linked_assignment_id: None,
+        })
+    }
+
+    async fn update_task(&self, id: i64, mut patch: TaskPatch) -> Result<TaskRow> {
+        let _write = self.task_writes.lock().await;
+        let context = self.context().await?;
+        let owner_id = context
+            .user_info
+            .as_ref()
+            .and_then(|user| user.user_id)
+            .ok_or(Error::Unauthenticated)?;
+        let mut row = self
+            .task_rows(owner_id)
+            .await?
+            .into_iter()
+            .find(|row| row.id == id)
+            .ok_or(Error::NotFound)?;
+        if let Some(Some(section)) = patch.section_id
+            && !Self::lead_sections(&context).contains(&section)
+            && !context
+                .groups
+                .iter()
+                .any(|group| group.section_id == Some(section))
+        {
+            return Err(Error::NotFound);
+        }
+        if let Some(due_at) = patch.due_at.as_mut() {
+            *due_at = Some(school_due(
+                due_at.as_deref().ok_or(Error::FailedPrecondition)?,
+            )?);
+        }
+        patch.apply(&mut row);
+        let mut body = json!({
+            "UserTaskId": id,
+            "UserId": owner_id,
+            "ShortDescription": row.title,
+            "TaskStatus": row.status.ok_or(Error::FailedPrecondition)?,
+            "DueDate": row.due_at.as_deref().unwrap_or_default(),
+            "AssignedDate": row.assigned_at.as_deref().unwrap_or_default(),
+        });
+        if let Some(section) = row.section_id {
+            body["SectionId"] = json!(section);
+        }
+        if let Some(assignment) = row.linked_assignment_id {
+            body["AssignmentId"] = json!(assignment);
+        }
+        self.client
+            .school_write(
+                Method::PUT,
+                "/api/UserTask/Edit/",
+                &json!({"userTask": body}),
+            )
+            .await?;
+        Ok(row)
+    }
+
+    async fn delete_task(&self, id: i64) -> Result<()> {
+        let _write = self.task_writes.lock().await;
+        let owner_id = self.owner().await?;
+        if !self
+            .task_rows(owner_id)
+            .await?
+            .iter()
+            .any(|row| row.id == id)
+        {
+            return Err(Error::NotFound);
+        }
+        self.client
+            .school_write(Method::DELETE, "/api/UserTask/Edit", &json!({"id": id}))
+            .await?;
+        Ok(())
+    }
+
+    async fn update_student_progress(
+        &self,
+        assignment: i64,
+        student: i64,
+        status: i64,
+    ) -> Result<()> {
+        if self.owner().await? != student {
+            return Err(Error::PermissionDenied);
+        }
+        if !self
+            .student_assignments()
+            .await?
+            .1
+            .iter()
+            .any(|row| row.assignment_index_id == assignment && row.student_user_id == student)
+        {
+            return Err(Error::NotFound);
+        }
+        if status == 1 {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "PascalCase")]
+            struct CompletionCheck {
+                #[serde(default, deserialize_with = "super::models::provider_flag")]
+                dropbox_ind: Option<bool>,
+                #[serde(default)]
+                submission_results: Vec<SubmissionMarker>,
+            }
+            #[derive(Deserialize)]
+            #[serde(rename_all = "PascalCase")]
+            struct SubmissionMarker {
+                last_submit_date: Option<String>,
+            }
+            let detail: CompletionCheck = self
+                .client
+                .get(
+                    "/api/assignment2/UserAssignmentDetailsGetAllStudentData",
+                    &[
+                        ("assignmentIndexId", &assignment.to_string()),
+                        ("studentUserId", &student.to_string()),
+                        ("personaId", "2"),
+                    ],
+                )
+                .await?;
+            let submitted = detail.submission_results.iter().any(|row| {
+                crate::mapping::time::timestamp(
+                    row.last_submit_date.as_deref(),
+                    chrono_tz::America::New_York,
+                )
+                .is_some()
+            });
+            if detail.dropbox_ind != Some(false) && !submitted {
+                return Err(Error::FailedPrecondition);
+            }
+        }
+        self.client
+            .school_write(
+                Method::POST,
+                "/api/assignment2/assignmentstatusupdate",
+                &json!({
+                    "assignmentIndexId": assignment, "assignmentStatus": status,
+                }),
+            )
+            .await?;
+        Ok(())
     }
 
     async fn section_info(&self) -> Result<Vec<SectionInfo>> {
@@ -296,6 +492,53 @@ impl Upstream for SchoolWebUpstream {
 }
 
 impl SchoolWebUpstream {
+    async fn owner(&self) -> Result<i64> {
+        self.context()
+            .await?
+            .user_info
+            .and_then(|user| user.user_id)
+            .ok_or(Error::Unauthenticated)
+    }
+
+    async fn task_rows(&self, owner_id: i64) -> Result<Vec<TaskRow>> {
+        let center: AssignmentCenter<CenterTaskRow> = self
+            .client
+            .get(
+                "/api/assignment2/StudentAssignmentCenterGet",
+                &[("displayByDueDate", "true")],
+            )
+            .await?;
+        let mut seen = BTreeSet::new();
+        let mut tasks = Vec::new();
+        for row in center.buckets().into_iter().flat_map(|(_, rows)| rows) {
+            if row.user_task_ind != Some(true) {
+                continue;
+            }
+            let id = row
+                .user_task_id
+                .filter(|id| *id > 0)
+                .ok_or_else(|| Error::InvalidResponse("Missing personal task ID".into()))?;
+            if !seen.insert(id) {
+                continue;
+            }
+            let title = row
+                .short_description
+                .filter(|title| !title.trim().is_empty())
+                .ok_or_else(|| Error::InvalidResponse("Missing personal task title".into()))?;
+            tasks.push(TaskRow {
+                id,
+                owner_id,
+                title,
+                section_id: row.section_id.filter(|id| *id > 0),
+                due_at: row.date_due,
+                status: row.task_status,
+                assigned_at: row.date_assigned,
+                linked_assignment_id: row.assignment_id.filter(|id| *id > 0),
+            });
+        }
+        Ok(tasks)
+    }
+
     async fn section_topics(&self, section: i64) -> Result<Vec<SchoolTopicRow>> {
         self.client
             .get(
@@ -362,6 +605,25 @@ impl SchoolWebUpstream {
         }
         Ok(assignments)
     }
+}
+
+fn school_due(value: &str) -> Result<String> {
+    let instant = DateTime::parse_from_rfc3339(value)
+        .map_err(|_| Error::InvalidRequest("Invalid task deadline".into()))?;
+    let local = instant.with_timezone(&chrono_tz::America::New_York);
+    if local.second() != 0
+        || local.nanosecond() != 0
+        || local
+            .naive_local()
+            .and_local_timezone(chrono_tz::America::New_York)
+            .single()
+            .is_none()
+    {
+        return Err(Error::InvalidRequest(
+            "Hunter task deadlines require an unambiguous local minute".into(),
+        ));
+    }
+    Ok(local.format("%m/%d/%Y %I:%M %p").to_string())
 }
 
 fn safe_title(value: &str) -> String {
@@ -584,6 +846,146 @@ mod tests {
         assert_eq!(details[0].section_id, 101);
         assert_eq!(details[0].identifier.as_deref(), Some("MATH-A"));
         assert_eq!(details[0].room.as_deref(), Some("Room 12"));
+    }
+
+    #[tokio::test]
+    async fn school_tasks_use_own_task_ids_and_verification_header() {
+        use wiremock::matchers::{body_json, body_partial_json, header};
+
+        let server = MockServer::start().await;
+        Mock::given(path("/api/webapp/context"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"UserInfo": {"UserId": 7}})),
+            )
+            .expect(4)
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/assignment2/StudentAssignmentCenterGet"))
+            .and(query_param("displayByDueDate", "true"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "DueToday": [
+                    {"UserTaskInd": 1, "UserTaskId": 701, "ShortDescription": "Read", "TaskStatus": -1, "DateDue": "11/2/2026 9:00 AM"},
+                    {"UserTaskInd": 0, "AssignmentIndexId": 702}
+                ]
+            }))).expect(3).mount(&server).await;
+        Mock::given(path("/api/security/csrftoken"))
+            .respond_with(ResponseTemplate::new(200).set_body_json("synthetic token"))
+            .expect(3)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/UserTask/Edit/"))
+            .and(header("RequestVerificationToken", "synthetic token"))
+            .and(body_partial_json(
+                json!({"UserId": 7, "ShortDescription": "Read", "DueDate": "11/02/2026 09:00 AM"}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(701))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("PUT")).and(path("/api/UserTask/Edit/"))
+            .and(header("X-Requested-With", "XMLHttpRequest"))
+            .and(body_partial_json(json!({"userTask": {"UserTaskId": 701, "UserId": 7, "ShortDescription": "Read again", "TaskStatus": 0}})))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1).mount(&server).await;
+        Mock::given(method("DELETE"))
+            .and(path("/api/UserTask/Edit"))
+            .and(header("RequestVerificationToken", "synthetic token"))
+            .and(body_json(json!({"id": 701})))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let upstream =
+            SchoolWebUpstream::new(BlackbaudClient::local_mock(server.uri().parse().unwrap()));
+        let row = upstream
+            .create_task(NewTask {
+                title: "Read".into(),
+                section_id: None,
+                due_at: Some("2026-11-02T14:00:00Z".into()),
+                status: -1,
+            })
+            .await
+            .unwrap();
+        assert_eq!((row.id, row.owner_id), (701, 7));
+        let row = upstream
+            .update_task(
+                701,
+                TaskPatch {
+                    title: Some("Read again".into()),
+                    status: Some(0),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(row.title, "Read again");
+        assert!(matches!(
+            upstream.delete_task(702).await,
+            Err(Error::NotFound)
+        ));
+        upstream.delete_task(701).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn school_progress_write_checks_owner_and_unsubmitted_dropbox() {
+        use wiremock::matchers::{body_json, header};
+        let server = MockServer::start().await;
+        Mock::given(path("/api/webapp/context"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"UserInfo": {"UserId": 7},
+                "Groups": [{"GroupName": "Math", "LeadSectionId": 101, "Category": "Mathematics"}]
+            }))).expect(5).mount(&server).await;
+        Mock::given(path("/api/assignment/forsection/101/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {"AssignmentIndexId": 501, "AssignmentDescription": "Read"}
+            ])))
+            .expect(2)
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/assignment2/StudentAssignmentCenterGet"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "DueToday": [{"AssignmentIndexId": 501}]
+            })))
+            .expect(2)
+            .mount(&server)
+            .await;
+        Mock::given(path(
+            "/api/assignment2/UserAssignmentDetailsGetAllStudentData",
+        ))
+        .and(query_param("studentUserId", "7"))
+        .and(query_param("assignmentIndexId", "501"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "DropboxInd": true, "SubmissionResults": [{"LastSavedDate": "11/1/2026 9:00 AM"}]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+        Mock::given(path("/api/security/csrftoken"))
+            .respond_with(ResponseTemplate::new(200).set_body_json("synthetic token"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/assignment2/assignmentstatusupdate"))
+            .and(header("RequestVerificationToken", "synthetic token"))
+            .and(body_json(
+                json!({"assignmentIndexId": 501, "assignmentStatus": 0}),
+            ))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let upstream =
+            SchoolWebUpstream::new(BlackbaudClient::local_mock(server.uri().parse().unwrap()));
+        assert!(matches!(
+            upstream.update_student_progress(501, 8, 0).await,
+            Err(Error::PermissionDenied)
+        ));
+        assert!(matches!(
+            upstream.update_student_progress(501, 7, 1).await,
+            Err(Error::FailedPrecondition)
+        ));
+        upstream.update_student_progress(501, 7, 0).await.unwrap();
     }
 
     #[test]

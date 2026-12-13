@@ -97,10 +97,8 @@ impl AcademicRpc {
         Ok(self
             .adapter
             .upstream
-            .academic()
+            .terms()
             .await?
-            .marking_periods
-            .ok_or_else(|| Status::unimplemented("Marking periods unavailable"))?
             .into_iter()
             .map(|row| academic::term(&self.adapter.identity, row))
             .collect())

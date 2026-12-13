@@ -14,7 +14,7 @@ The upstream layer reads typed Blackbaud-shaped data. The mapping layer converts
 | AssessmentService | GetGrade, ListGrades |
 | FileService | GetFile, DownloadFile |
 
-The table shows fixture coverage. The Hunter profile also supports live current-user, course, section, assignment, and student assignment reads for the authenticated session. Organization, discussion, rubric, and mutation RPCs on the registered services return `UNIMPLEMENTED`. SyncService and WorkloadService are unregistered. `GetCapabilities` reports supported filters and page limits. The [mapping notes](docs/blackbaud-mapping.md) describe coverage and the upstream contracts still needed.
+The table shows fixture coverage. The Hunter profile also supports live current-user, course, section, marking-period, assignment, and student assignment reads. Grade reads depend on gradebook visibility for the authenticated session. Organization, discussion, rubric, and mutation RPCs on the registered services return `UNIMPLEMENTED`. SyncService and WorkloadService are unregistered. `GetCapabilities` reports supported filters and page limits. The [mapping notes](docs/blackbaud-mapping.md) describe coverage and the upstream contracts still needed.
 
 ## Build and run
 

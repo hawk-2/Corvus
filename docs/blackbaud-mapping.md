@@ -36,3 +36,6 @@ The fixture data includes links and HTML for synthetic content. An authorized li
 ## Live Hunter context and assignments
 
 The Hunter profile uses the existing session cookie only on the configured Hunter Schools HTTPS origin. It checks its web context for an authenticated user before reading the student assignment list for each lead section. An anonymous context maps to `UNAUTHENTICATED`. The live assignment list provides title, type, due date, and major flag. Student assignment state joins the signed-in student’s center rows to the visible assignment list. The first occurrence in Bromine’s bucket order wins for duplicates. Detailed instructions, attachments, and submissions remain outside live coverage. The loopback gRPC server requires its own bearer credential for resource calls.
+
+
+Hunter marking periods come from the visible lead sections. Gradebook requests always use the signed-in student ID resolved from context. A section filter restricts the upstream calls to that section. A request spanning an inaccessible gradebook returns `PERMISSION_DENIED` without a partial result. Fixture grade tests cover successful mapping, including zero points. The Hunter session used for verification denied the live gradebook request.

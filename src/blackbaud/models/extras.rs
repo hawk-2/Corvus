@@ -83,3 +83,42 @@ pub struct MarkingPeriod {
     pub section_id: i64,
     pub marking_period_description: String,
 }
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct GradebookPeriod {
+    #[serde(deserialize_with = "required_id")]
+    pub marking_period_id: i64,
+    pub marking_period_description: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct GradebookAssignment {
+    #[serde(deserialize_with = "required_id")]
+    pub assignment_index_id: i64,
+    #[serde(default, deserialize_with = "optional_number")]
+    pub points: Option<f64>,
+    #[serde(default, deserialize_with = "optional_number")]
+    pub max_points: Option<f64>,
+    #[serde(default, deserialize_with = "provider_flag")]
+    pub exempt: Option<bool>,
+    pub comment: Option<String>,
+    #[serde(default, deserialize_with = "provider_flag")]
+    pub include_cumulative_grade: Option<bool>,
+}
+
+impl GradebookAssignment {
+    pub fn with_context(self, student_id: i64, section_id: i64) -> GradeRow {
+        GradeRow {
+            assignment_index_id: self.assignment_index_id,
+            student_id,
+            section_id,
+            points: self.points,
+            max_points: self.max_points,
+            exempt: self.exempt,
+            comment: self.comment,
+            include_cumulative_grade: self.include_cumulative_grade,
+        }
+    }
+}

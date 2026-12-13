@@ -4,7 +4,7 @@ use crate::{
     blackbaud::models::{
         Context,
         classroom::{AssignmentDetail, ClassroomData, StudentDetail},
-        extras::{AcademicData, FileRow, GradeRow},
+        extras::{AcademicData, FileRow, GradeRow, MarkingPeriod},
     },
     error::{Error, Result},
 };
@@ -15,6 +15,13 @@ pub trait Upstream: Send + Sync {
 
     async fn academic(&self) -> Result<AcademicData> {
         Err(Error::Unsupported("Academic details unavailable".into()))
+    }
+
+    async fn terms(&self) -> Result<Vec<MarkingPeriod>> {
+        self.academic()
+            .await?
+            .marking_periods
+            .ok_or_else(|| Error::Unsupported("Marking periods unavailable".into()))
     }
 
     async fn classroom(&self) -> Result<ClassroomData> {
@@ -32,6 +39,14 @@ pub trait Upstream: Send + Sync {
 
     async fn grades(&self) -> Result<Vec<GradeRow>> {
         Err(Error::Unsupported("Grades unavailable".into()))
+    }
+
+    async fn section_grades(&self, section_id: Option<&str>) -> Result<Vec<GradeRow>> {
+        let mut grades = self.grades().await?;
+        if let Some(section_id) = section_id {
+            grades.retain(|row| row.section_id.to_string() == section_id);
+        }
+        Ok(grades)
     }
 
     async fn files(&self) -> Result<Vec<FileRow>> {

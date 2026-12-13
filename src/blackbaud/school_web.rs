@@ -9,6 +9,7 @@ use crate::{
                 AssignmentCenter, AssignmentDetail, AssignmentGrade, SectionAssignmentRow,
                 StudentDetail,
             },
+            extras::{GradeRow, GradebookAssignment, GradebookPeriod, MarkingPeriod},
         },
         session::Upstream,
     },
@@ -43,6 +44,66 @@ impl Upstream for SchoolWebUpstream {
             return Err(Error::Unauthenticated);
         }
         Ok(context)
+    }
+
+    async fn terms(&self) -> Result<Vec<MarkingPeriod>> {
+        let context = self.context().await?;
+        let mut terms = Vec::new();
+        for section in Self::lead_sections(&context) {
+            for period in self.marking_periods(section).await? {
+                if let Some(name) = period
+                    .marking_period_description
+                    .filter(|name| !name.trim().is_empty())
+                {
+                    terms.push(MarkingPeriod {
+                        marking_period_id: period.marking_period_id,
+                        section_id: section,
+                        marking_period_description: name,
+                    });
+                }
+            }
+        }
+        Ok(terms)
+    }
+
+    async fn section_grades(&self, section_id: Option<&str>) -> Result<Vec<GradeRow>> {
+        let context = self.context().await?;
+        let student_id = context
+            .user_info
+            .as_ref()
+            .and_then(|user| user.user_id)
+            .ok_or(Error::Unauthenticated)?;
+        let student = student_id.to_string();
+        let mut grades = Vec::new();
+        let mut seen = BTreeSet::new();
+        for section in Self::lead_sections(&context) {
+            let section_param = section.to_string();
+            if section_id.is_some_and(|id| id != section_param) {
+                continue;
+            }
+            for period in self.marking_periods(section).await? {
+                let rows: Vec<GradebookAssignment> = self
+                    .client
+                    .get(
+                        "/api/gradebook/AssignmentPerformanceStudent",
+                        &[
+                            ("sectionId", &section_param),
+                            ("markingPeriodId", &period.marking_period_id.to_string()),
+                            ("studentId", &student),
+                        ],
+                    )
+                    .await?;
+                for row in rows {
+                    if !seen.insert(row.assignment_index_id) {
+                        return Err(Error::InvalidResponse(
+                            "Duplicate gradebook assignment index".into(),
+                        ));
+                    }
+                    grades.push(row.with_context(student_id, section));
+                }
+            }
+        }
+        Ok(grades)
     }
 
     async fn assignments(&self) -> Result<Vec<AssignmentDetail>> {
@@ -106,10 +167,19 @@ impl Upstream for SchoolWebUpstream {
 }
 
 impl SchoolWebUpstream {
-    async fn section_assignments(&self, context: Context) -> Result<Vec<AssignmentDetail>> {
-        let sections: BTreeSet<_> = context
+    async fn marking_periods(&self, section: i64) -> Result<Vec<GradebookPeriod>> {
+        self.client
+            .get(
+                "/api/datadirect/GradeBookMarkingPeriodList",
+                &[("sectionId", &section.to_string())],
+            )
+            .await
+    }
+
+    fn lead_sections(context: &Context) -> BTreeSet<i64> {
+        context
             .groups
-            .into_iter()
+            .iter()
             .filter(|group| {
                 !matches!(
                     group.category.as_deref().map(str::trim),
@@ -122,8 +192,11 @@ impl SchoolWebUpstream {
                 )
             })
             .filter_map(|group| group.lead_section_id.filter(|id| *id > 0))
-            .collect();
+            .collect()
+    }
 
+    async fn section_assignments(&self, context: Context) -> Result<Vec<AssignmentDetail>> {
+        let sections = Self::lead_sections(&context);
         let mut assignments = Vec::new();
         let mut seen = BTreeSet::new();
         for section in sections {
@@ -239,6 +312,60 @@ mod tests {
         );
         assert!(states[0].latest_submission.is_none());
         assert_eq!(server.received_requests().await.unwrap().len(), 5);
+    }
+
+    #[tokio::test]
+    async fn gradebook_reads_the_context_student_and_preserves_provider_denial() {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/webapp/context"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "UserInfo": {"UserId": 7},
+                "Groups": [
+                    {"GroupName": "Math", "LeadSectionId": 101, "Category": "Mathematics"},
+                    {"GroupName": "Science", "LeadSectionId": 102, "Category": "Science"}
+                ]
+            })))
+            .expect(3)
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/datadirect/GradeBookMarkingPeriodList"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {"MarkingPeriodId": 501, "MarkingPeriodDescription": "Term one"}
+            ])))
+            .expect(4)
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/gradebook/AssignmentPerformanceStudent"))
+            .and(query_param("studentId", "7"))
+            .and(query_param("sectionId", "101"))
+            .and(query_param("markingPeriodId", "501"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {"AssignmentIndexId": 701, "Points": 0, "MaxPoints": 100}
+            ])))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/gradebook/AssignmentPerformanceStudent"))
+            .and(query_param("studentId", "7"))
+            .and(query_param("sectionId", "102"))
+            .and(query_param("markingPeriodId", "501"))
+            .respond_with(ResponseTemplate::new(403))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let upstream =
+            SchoolWebUpstream::new(BlackbaudClient::local_mock(server.uri().parse().unwrap()));
+        let terms = upstream.terms().await.unwrap();
+        assert_eq!(terms.len(), 2);
+        assert_eq!(terms[0].section_id, 101);
+        let grades = upstream.section_grades(Some("101")).await.unwrap();
+        assert_eq!(grades.len(), 1);
+        assert_eq!(grades[0].student_id, 7);
+        assert_eq!(grades[0].points, Some(0.0));
+        assert!(matches!(
+            upstream.section_grades(Some("102")).await,
+            Err(Error::PermissionDenied)
+        ));
     }
 
     #[tokio::test]

@@ -249,9 +249,9 @@ impl ProviderService for ProviderRpc {
                         fixture.is_some_and(|f| f.classroom) || school_web
                     }
                     Domain::Academic => fixture.is_some_and(|f| f.academic),
-                    Domain::Terms => fixture.is_some_and(|f| f.terms),
+                    Domain::Terms => fixture.is_some_and(|f| f.terms) || school_web,
                     Domain::Classroom => fixture.is_some_and(|f| f.classroom),
-                    Domain::Grades => fixture.is_some_and(|f| f.grades),
+                    Domain::Grades => fixture.is_some_and(|f| f.grades) || school_web,
                     Domain::Files => fixture.is_some_and(|f| f.files),
                     Domain::Unsupported => false,
                 };
@@ -264,7 +264,9 @@ impl ProviderService for ProviderRpc {
                 MethodCapability {
                     method: name,
                     support: support as i32,
-                    authorization: if available {
+                    authorization: if school_web && domain == Domain::Grades {
+                        AuthorizationStatus::Conditional
+                    } else if available {
                         AuthorizationStatus::Allowed
                     } else {
                         AuthorizationStatus::Unspecified

@@ -19,11 +19,11 @@ impl AssessmentRpc {
         Self { adapter }
     }
 
-    async fn grades(&self) -> Result<Vec<Grade>, Status> {
+    async fn grades(&self, section: Option<&str>) -> Result<Vec<Grade>, Status> {
         Ok(self
             .adapter
             .upstream
-            .grades()
+            .section_grades(section)
             .await?
             .iter()
             .filter_map(|row| assessment::grade(&self.adapter.identity, row))
@@ -40,7 +40,7 @@ impl AssessmentService for AssessmentRpc {
         let request = request.into_inner();
         required(&self.adapter, request.r#ref.as_ref(), Kind::Grade)?;
         let grade = self
-            .grades()
+            .grades(None)
             .await?
             .into_iter()
             .find(|item| reference(&item.metadata) == request.r#ref.as_ref())
@@ -60,7 +60,9 @@ impl AssessmentService for AssessmentRpc {
         validate(&self.adapter, query.assignment.as_ref(), Kind::Assignment)?;
         validate(&self.adapter, query.student.as_ref(), Kind::User)?;
         validate_enums::<GradeStatus>(&query.statuses)?;
-        let mut items = self.grades().await?;
+        let mut items = self
+            .grades(query.section.as_ref().map(|r| r.resource_id.as_str()))
+            .await?;
         items.retain(|item| {
             matches_ref(query.section.as_ref(), item.section.as_ref())
                 && matches_ref(query.assignment.as_ref(), item.assignment.as_ref())

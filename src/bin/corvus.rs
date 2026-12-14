@@ -26,10 +26,25 @@ async fn main() -> anyhow::Result<()> {
             router(Adapter::new(config, Arc::new(upstream))?)?
         }
         "hunter" | "hunterschools" => {
-            let session = corvus::hunter_login::session_credential()?;
+            let access = corvus::hunter_login::session_access()?;
+            let config = match &access.school {
+                Some(school) => {
+                    Config::new(&school.instance, &school.lms_url(), config.timezone.name())?
+                }
+                None => config,
+            };
             let grpc_token = std::env::var("CORVUS_GRPC_TOKEN")
                 .map_err(|_| anyhow::anyhow!("Hunter requires CORVUS_GRPC_TOKEN"))?;
-            let client = BlackbaudClient::hunter_session(session)?;
+            let client =
+                BlackbaudClient::school_session(config.base_url.clone(), access.credential)?;
+            let adapter = Adapter::new(config, Arc::new(SchoolWebUpstream::new(client)))?;
+            authenticated_router(adapter, grpc_token.into())?
+        }
+        "custom" => {
+            let session = corvus::hunter_login::session_credential()?;
+            let grpc_token = std::env::var("CORVUS_GRPC_TOKEN")
+                .map_err(|_| anyhow::anyhow!("Custom requires CORVUS_GRPC_TOKEN"))?;
+            let client = BlackbaudClient::school_session(config.base_url.clone(), session)?;
             let adapter = Adapter::new(config, Arc::new(SchoolWebUpstream::new(client)))?;
             authenticated_router(adapter, grpc_token.into())?
         }

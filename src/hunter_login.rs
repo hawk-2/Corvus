@@ -1,4 +1,4 @@
-//! Hunter Schools sign-in and the saved Corvus session file.
+//! Blackbaud school sign-in and the saved Corvus session file.
 //!
 //! The interactive flow is the same one Bromine uses:
 //!
@@ -11,9 +11,10 @@
 //!   6. GET  LMS/api/bbid/login                   -> `t` session cookie
 //! ```
 //!
-//! The `t` cookie is what [`BlackbaudClient::hunter_session`](crate::blackbaud::client::BlackbaudClient::hunter_session)
-//! needs. [`interactive_login`] writes it, together with the renewable sts-sso credentials, to
-//! `~/.corvus/session.json` (0600). Corvus reads `CORVUS_HUNTER_SESSION` first, then that file.
+//! The `t` cookie is what [`BlackbaudClient::school_session`](crate::blackbaud::client::BlackbaudClient::school_session)
+//! needs. [`interactive_login`] writes it, together with the renewable sts-sso credentials and the
+//! school instance, to `~/.corvus/session.json` (0600). Corvus reads `CORVUS_HUNTER_SESSION` first,
+//! then that file.
 
 use std::{
     env, fs,
@@ -38,11 +39,75 @@ use url::Url;
 
 pub const CAPTURE_PORT: u16 = 8420;
 pub const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-const EMAIL_DOMAIN: &str = "hunterschools.org";
+pub const DEFAULT_INSTANCE: &str = "hunterschools";
+pub const DEFAULT_EMAIL_DOMAIN: &str = "hunterschools.org";
 const ENV_ID: &str = "p-9A4jO0o5LESTJyyg7MVsCA";
 const B2C_CLIENT_ID: &str = "886aaf26-fc86-43b6-a838-fdc1eef0c3f9";
 const B2C_POLICY: &str = "B2C_1A_OIDC";
 const CALLBACK_PATH: &str = "/azureadb2c/v2/callback/bbid";
+
+/// A Blackbaud K-12 instance: the `myschoolapp.com` subdomain plus the school's email domain.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct School {
+    pub instance: String,
+    pub email_domain: String,
+}
+
+impl Default for School {
+    fn default() -> Self {
+        Self {
+            instance: DEFAULT_INSTANCE.into(),
+            email_domain: DEFAULT_EMAIL_DOMAIN.into(),
+        }
+    }
+}
+
+impl School {
+    pub fn new(instance: &str, email_domain: &str) -> Result<Self> {
+        let instance = instance.trim().to_ascii_lowercase();
+        if instance.is_empty()
+            || !instance
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+            || instance.starts_with('-')
+            || instance.ends_with('-')
+        {
+            bail!("invalid Blackbaud instance {instance:?}; use the part before .myschoolapp.com");
+        }
+        Ok(Self {
+            instance,
+            email_domain: normalize_domain(email_domain)?,
+        })
+    }
+
+    pub fn lms_url(&self) -> String {
+        format!("https://{}.myschoolapp.com", self.instance)
+    }
+
+    /// The school recorded in a saved session, when the file has both fields.
+    pub fn from_session(session: &SavedSession) -> Option<Result<Self>> {
+        match (&session.instance, &session.email_domain) {
+            (Some(instance), Some(email_domain)) => Some(Self::new(instance, email_domain)),
+            _ => None,
+        }
+    }
+}
+
+fn normalize_domain(input: &str) -> Result<String> {
+    let domain = input.trim().trim_start_matches('@').to_ascii_lowercase();
+    if domain.is_empty()
+        || domain.len() > 253
+        || domain.starts_with('.')
+        || domain.ends_with('.')
+        || !domain.contains('.')
+        || !domain
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-')
+    {
+        bail!("invalid school email domain {input:?}");
+    }
+    Ok(domain)
+}
 
 /// The sts-sso cookies that let a later sign-in mint another `t` without the browser.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +149,12 @@ pub struct SavedSession {
     pub username: String,
     pub tt: String,
     pub credentials: Credentials,
+    /// The `myschoolapp.com` instance this session belongs to. Older files omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
+    /// The school email domain used for sign-in. Older files omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email_domain: Option<String>,
 }
 
 impl std::fmt::Debug for SavedSession {
@@ -158,18 +229,32 @@ pub fn session_path() -> Result<PathBuf> {
     Ok(PathBuf::from(home).join(".corvus").join("session.json"))
 }
 
-/// The Hunter session Corvus should use: `CORVUS_HUNTER_SESSION`, else the saved file.
-pub fn session_credential() -> Result<SecretString> {
+/// The session Corvus should use, plus the school recorded with it.
+pub struct SessionAccess {
+    pub credential: SecretString,
+    pub school: Option<School>,
+}
+
+/// Resolve the saved session file, if there is one.
+pub fn saved_session() -> Result<Option<SavedSession>> {
+    SavedSession::load(&session_path()?)
+}
+
+/// `CORVUS_HUNTER_SESSION` when set, else the saved file (including its school).
+pub fn session_access() -> Result<SessionAccess> {
     if let Ok(explicit) = env::var("CORVUS_HUNTER_SESSION")
         && !explicit.is_empty()
     {
-        return Ok(SecretString::from(explicit));
+        return Ok(SessionAccess {
+            credential: SecretString::from(explicit),
+            school: None,
+        });
     }
 
     let path = session_path()?;
     let saved = SavedSession::load(&path)?.ok_or_else(|| {
         anyhow!(
-            "Hunter requires CORVUS_HUNTER_SESSION or a saved session file at {}. \
+            "Corvus requires CORVUS_HUNTER_SESSION or a saved session file at {}. \
              Run `cargo run --locked --bin corvus-login` first.",
             path.display()
         )
@@ -180,7 +265,16 @@ pub fn session_credential() -> Result<SecretString> {
             path.display()
         );
     }
-    Ok(SecretString::from(saved.tt))
+    let school = School::from_session(&saved).transpose()?;
+    Ok(SessionAccess {
+        credential: SecretString::from(saved.tt),
+        school,
+    })
+}
+
+/// The session credential alone, for callers that do not need the school.
+pub fn session_credential() -> Result<SecretString> {
+    Ok(session_access()?.credential)
 }
 
 /// Parse the B2C callback URL captured by `capture.user.js`.
@@ -202,16 +296,22 @@ pub fn parse_callback(url: &str) -> Result<(String, String)> {
     }
 }
 
+/// Split `student` or `student@school.org` into the sign-in username and optional domain.
+pub fn split_username(input: &str) -> Result<(String, Option<String>)> {
+    let input = input.trim();
+    let (username, domain) = match input.split_once('@') {
+        Some((username, domain)) => (username.trim(), Some(normalize_domain(domain)?)),
+        None => (input, None),
+    };
+    if username.is_empty() || username.contains('@') || username.chars().any(char::is_whitespace) {
+        bail!("enter your school username, or a full school email address");
+    }
+    Ok((username.to_owned(), domain))
+}
+
 /// Accept the part before `@` as the school username, as Bromine does.
 pub fn normalize_username(input: &str) -> Result<String> {
-    let username = input.trim().split('@').next().unwrap_or_default().trim();
-    if username.is_empty() {
-        bail!("enter your Hunter Schools username");
-    }
-    if username.chars().any(char::is_whitespace) {
-        bail!("the Hunter Schools username cannot contain spaces");
-    }
-    Ok(username.to_owned())
+    Ok(split_username(input)?.0)
 }
 
 /// Bind the userscript's callback port before the browser can navigate.
@@ -228,14 +328,15 @@ pub async fn capture_listener() -> Result<TcpListener> {
 /// Run the browser sign-in, wait for the userscript, and save the session.
 pub async fn interactive_login(
     username: &str,
+    school: &School,
     path: &Path,
     timeout: Duration,
     announce: impl FnOnce(&str),
 ) -> Result<SavedSession> {
     let username = normalize_username(username)?;
     let listener = capture_listener().await?;
-    let endpoints = Endpoints::default();
-    let (attempt, url) = LoginAttempt::start(&endpoints, &username).await?;
+    let endpoints = Endpoints::for_school(school);
+    let (attempt, url) = LoginAttempt::start(&endpoints, &username, &school.email_domain).await?;
     announce(&url);
     let callback = wait_for_callback(listener, timeout).await?;
     let credentials = attempt.finish(&callback).await?;
@@ -244,6 +345,8 @@ pub async fn interactive_login(
         username,
         tt,
         credentials,
+        instance: Some(school.instance.clone()),
+        email_domain: Some(school.email_domain.clone()),
     };
     session.save(path)?;
     Ok(session)
@@ -279,20 +382,18 @@ struct Endpoints {
     b2c_authorize: String,
 }
 
-impl Default for Endpoints {
-    fn default() -> Self {
+impl Endpoints {
+    fn for_school(school: &School) -> Self {
         Self {
             sts: "https://sts.sky.blackbaud.com".into(),
             sts_sso: "https://sts-sso.myschoolapp.com".into(),
-            lms: "https://hunterschools.myschoolapp.com".into(),
+            lms: school.lms_url(),
             b2c_authorize:
                 "https://id.blackbaud.com/bbid.onmicrosoft.com/B2C_1A_OIDC/oauth2/v2.0/authorize"
                     .into(),
         }
     }
-}
 
-impl Endpoints {
     fn landing_url(&self) -> String {
         format!("{}/app?svcId=edu&envId={ENV_ID}&bb_id=1#login", self.lms)
     }
@@ -306,9 +407,13 @@ struct LoginAttempt {
 }
 
 impl LoginAttempt {
-    async fn start(endpoints: &Endpoints, username: &str) -> Result<(Self, String)> {
+    async fn start(
+        endpoints: &Endpoints,
+        username: &str,
+        email_domain: &str,
+    ) -> Result<(Self, String)> {
         let http = http_client()?;
-        let login_hint = format!("{username}@{EMAIL_DOMAIN}");
+        let login_hint = format!("{username}@{email_domain}");
         let landing = endpoints.landing_url();
         let response = http
             .post(format!("{}/azureadb2c/v2/state", endpoints.sts))
@@ -345,7 +450,7 @@ impl LoginAttempt {
             .append_pair("redirect_uri", &format!("{}{CALLBACK_PATH}", endpoints.sts))
             .append_pair("state", &state)
             .append_pair("login_hint", &login_hint)
-            .append_pair("domain_hint", &EMAIL_DOMAIN.replace('.', "-"));
+            .append_pair("domain_hint", &email_domain.replace('.', "-"));
 
         Ok((
             Self {
@@ -452,7 +557,7 @@ async fn mint_tt(
         .send()
         .await?;
     if matches!(response.status().as_u16(), 400 | 401 | 403) {
-        bail!("the Hunter Schools session expired; sign in again");
+        bail!("the Blackbaud session expired; sign in again");
     }
     let bearer = json_field(
         &expect(response, "sts-sso oauth2/token", &[200])
@@ -479,7 +584,7 @@ async fn mint_tt(
         .await
         .context("api/bbid/login returned invalid JSON")?;
     if body.get("LoginSuccessful").and_then(Value::as_bool) != Some(true) {
-        bail!("the Hunter Schools LMS rejected the bearer token; sign in again");
+        bail!("the Blackbaud LMS rejected the bearer token; sign in again");
     }
     let tt = login
         .get("t")
@@ -805,9 +910,12 @@ mod tests {
             lms: lms.uri(),
             b2c_authorize: "https://id.blackbaud.com/authorize".into(),
         };
-        let (attempt, url) = LoginAttempt::start(&endpoints, "student").await.unwrap();
+        let (attempt, url) = LoginAttempt::start(&endpoints, "student", "hunterschools.org")
+            .await
+            .unwrap();
         assert!(url.contains("state=ST"));
         assert!(url.contains("login_hint=student%40hunterschools.org"));
+        assert!(url.contains("domain_hint=hunterschools-org"));
         let credentials = attempt
             .finish(&format!("{}{CALLBACK_PATH}?state=ST&code=CODE", sts.uri()))
             .await
@@ -833,8 +941,48 @@ mod tests {
             normalize_username("student@hunterschools.org").unwrap(),
             "student"
         );
+        assert_eq!(
+            split_username("Student@StLukes.org").unwrap(),
+            ("Student".into(), Some("stlukes.org".into()))
+        );
+        assert_eq!(split_username("student").unwrap(), ("student".into(), None));
         assert!(normalize_username("stu dent@hunterschools.org").is_err());
+        assert!(normalize_username("student@not a domain").is_err());
+        assert!(normalize_username("student@").is_err());
         assert!(normalize_username("").is_err());
+    }
+
+    #[test]
+    fn schools_accept_any_myschoolapp_instance() {
+        let school = School::new("St-Lukes", "StLukes.org").unwrap();
+        assert_eq!(school.instance, "st-lukes");
+        assert_eq!(school.email_domain, "stlukes.org");
+        assert_eq!(school.lms_url(), "https://st-lukes.myschoolapp.com");
+        assert_eq!(
+            Endpoints::for_school(&school).lms,
+            "https://st-lukes.myschoolapp.com"
+        );
+
+        assert!(School::new("", "stlukes.org").is_err());
+        assert!(School::new("st lukes", "stlukes.org").is_err());
+        assert!(School::new("https://stlukes.myschoolapp.com", "stlukes.org").is_err());
+        assert!(School::new("stlukes", "not a domain").is_err());
+    }
+
+    #[test]
+    fn sessions_without_instance_fields_still_load() {
+        let path = temporary_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            r#"{"username":"student","tt":"TT","credentials":{"auth_svc_token":"A","user_data_session_id":"U"}}"#,
+        )
+        .unwrap();
+        let saved = SavedSession::load(&path).unwrap().unwrap();
+        assert_eq!(saved.instance, None);
+        assert_eq!(saved.email_domain, None);
+        assert!(School::from_session(&saved).is_none());
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -873,6 +1021,8 @@ mod tests {
                 auth_svc_token: "A%2B".into(),
                 user_data_session_id: "U%7C1".into(),
             },
+            instance: Some("st-lukes".into()),
+            email_domain: Some("stlukes.org".into()),
         };
         assert!(SavedSession::load(&path).unwrap().is_none());
         session.save(&path).unwrap();
@@ -882,6 +1032,10 @@ mod tests {
             (&session.username, &session.tt)
         );
         assert_eq!(loaded.credentials, session.credentials);
+        assert_eq!(
+            School::from_session(&loaded).unwrap().unwrap(),
+            School::new("st-lukes", "stlukes.org").unwrap()
+        );
 
         let shown = format!("{loaded:?} {:?}", loaded.credentials);
         assert!(

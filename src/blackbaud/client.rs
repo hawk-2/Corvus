@@ -44,7 +44,19 @@ impl BlackbaudClient {
         Self::with_headers(base_url, headers)
     }
 
-    pub fn hunter_session(session: SecretString) -> Result<Self> {
+    /// A live session for one Blackbaud instance: the saved `t` cookie plus the school's LMS URL.
+    pub fn school_session(base_url: Url, session: SecretString) -> Result<Self> {
+        if base_url.scheme() != "https"
+            || base_url.host_str().is_none()
+            || !base_url.username().is_empty()
+            || base_url.password().is_some()
+            || base_url.query().is_some()
+            || base_url.fragment().is_some()
+        {
+            return Err(Error::Configuration(
+                "Expected a valid HTTPS upstream URL".into(),
+            ));
+        }
         let value = session.expose_secret();
         if value.is_empty()
             || !value
@@ -52,10 +64,9 @@ impl BlackbaudClient {
                 .all(|b| matches!(b, 0x21 | 0x23..=0x2b | 0x2d..=0x3a | 0x3c..=0x5b | 0x5d..=0x7e))
         {
             return Err(Error::Configuration(
-                "Invalid Hunter session credential".into(),
+                "Invalid Blackbaud session credential".into(),
             ));
         }
-        let base_url = crate::config::Config::hunter_schools().base_url;
         let cookies = Arc::new(Jar::default());
         cookies.add_cookie_str(&format!("t={value}; Path=/; Secure; HttpOnly"), &base_url);
         let http = Self::builder().cookie_provider(cookies).build()?;
@@ -64,6 +75,10 @@ impl BlackbaudClient {
             base_url,
             write_lock: Arc::default(),
         })
+    }
+
+    pub fn hunter_session(session: SecretString) -> Result<Self> {
+        Self::school_session(crate::config::Config::hunter_schools().base_url, session)
     }
 
     fn builder() -> reqwest::ClientBuilder {

@@ -375,15 +375,15 @@ pub fn open_in_browser(url: &str) -> bool {
 }
 
 #[derive(Clone)]
-struct Endpoints {
-    sts: String,
-    sts_sso: String,
-    lms: String,
-    b2c_authorize: String,
+pub(crate) struct Endpoints {
+    pub(crate) sts: String,
+    pub(crate) sts_sso: String,
+    pub(crate) lms: String,
+    pub(crate) b2c_authorize: String,
 }
 
 impl Endpoints {
-    fn for_school(school: &School) -> Self {
+    pub(crate) fn for_school(school: &School) -> Self {
         Self {
             sts: "https://sts.sky.blackbaud.com".into(),
             sts_sso: "https://sts-sso.myschoolapp.com".into(),
@@ -399,7 +399,7 @@ impl Endpoints {
     }
 }
 
-struct LoginAttempt {
+pub(crate) struct LoginAttempt {
     endpoints: Endpoints,
     http: Client,
     state: String,
@@ -407,7 +407,26 @@ struct LoginAttempt {
 }
 
 impl LoginAttempt {
-    async fn start(
+    /// What a later request needs to pick this attempt back up: the B2C state and its cookies.
+    pub(crate) fn snapshot(&self) -> (String, std::collections::BTreeMap<String, String>) {
+        (self.state.clone(), self.cookies.0.clone())
+    }
+
+    /// Rebuild an attempt from a snapshot, so the server needn't remember it between requests.
+    pub(crate) fn resume(
+        endpoints: &Endpoints,
+        state: String,
+        cookies: std::collections::BTreeMap<String, String>,
+    ) -> Result<Self> {
+        Ok(Self {
+            endpoints: endpoints.clone(),
+            http: http_client()?,
+            state,
+            cookies: CookieBag(cookies),
+        })
+    }
+
+    pub(crate) async fn start(
         endpoints: &Endpoints,
         username: &str,
         email_domain: &str,
@@ -463,7 +482,7 @@ impl LoginAttempt {
         ))
     }
 
-    async fn finish(mut self, callback_url: &str) -> Result<Credentials> {
+    pub(crate) async fn finish(mut self, callback_url: &str) -> Result<Credentials> {
         let (state, code) = parse_callback(callback_url)?;
         if state != self.state {
             bail!("callback state does not match this login attempt");
@@ -536,7 +555,7 @@ async fn csrf(http: &Client, base: &str, cookies: &CookieBag, origin: &str) -> R
 }
 
 /// Turn the sts-sso credentials into the LMS `t` cookie.
-async fn mint_tt(
+pub(crate) async fn mint_tt(
     endpoints: &Endpoints,
     credentials: &Credentials,
 ) -> Result<(String, Credentials)> {

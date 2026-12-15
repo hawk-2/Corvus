@@ -21,6 +21,10 @@ path = "src/bin/corvus.rs"
 name = "corvus-login"
 path = "src/bin/corvus_login.rs"
 
+[[bin]]
+name = "corvus-signin"
+path = "src/bin/corvus_signin.rs"
+
 [dependencies]
 # LMSpec
 lmspec = { git = "https://github.com/hawk-2/LMSpec.git", branch = "main" }
@@ -68,6 +72,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 sha2 = "0.10"
 base64 = "0.22"
 secrecy = "0.10"
+chacha20poly1305 = "0.10"
+
+# Sign-in service for phones
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 dotenvy = "0.15.7"
 ammonia = "4"

@@ -7,3 +7,4 @@ pub mod identity;
 pub mod mapping;
 pub mod pagination;
 pub mod services;
+pub mod signin;

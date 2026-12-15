@@ -72,3 +72,42 @@ async fn interleaved_users_and_continuations() {
     );
     task.abort();
 }
+
+#[tokio::test]
+async fn live_requests_require_an_unambiguous_school_credential() {
+    let config = Config::fixture();
+    let id = config.instance_id.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move {
+        tonic::transport::Server::builder()
+            .serve_with_incoming(
+                multi::service(config, false),
+                TcpListenerStream::new(listener),
+            )
+            .await
+            .unwrap()
+    });
+    let mut client = AcademicServiceClient::connect(endpoint).await.unwrap();
+
+    let fixture = encode(&AuthorizationPackage {
+        instance_id: id.clone(),
+        credential: Some(Credential::FixtureSubject("Alice".into())),
+    });
+    let wrong = encode(&AuthorizationPackage {
+        instance_id: id,
+        credential: Some(Credential::GoogleAccessToken("sample".into())),
+    });
+    for headers in [vec![], vec![&fixture], vec![&wrong], vec![&wrong, &fixture]] {
+        let mut req = Request::new(ListSectionsRequest::default());
+        for header in headers {
+            req.metadata_mut()
+                .append("authorization", header.parse().unwrap());
+        }
+        assert_eq!(
+            client.list_sections(req).await.unwrap_err().code(),
+            Code::Unauthenticated
+        );
+    }
+    task.abort();
+}

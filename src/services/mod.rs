@@ -125,6 +125,17 @@ fn build_router(
     + Sync
     + 'static,
 ) -> Result<tonic::transport::server::Router, tonic_reflection::server::Error> {
+    Ok(tonic::transport::Server::builder().add_routes(build_routes(adapter, authorization)?))
+}
+
+fn build_routes(
+    adapter: Adapter,
+    authorization: impl Fn(&tonic::metadata::MetadataMap) -> Result<(), Status>
+    + Clone
+    + Send
+    + Sync
+    + 'static,
+) -> Result<tonic::service::Routes, tonic_reflection::server::Error> {
     use lmspec::{
         academic::v1::academic_service_server::AcademicServiceServer,
         assessment::v1::assessment_service_server::AssessmentServiceServer,
@@ -143,8 +154,7 @@ fn build_router(
         authorization(request.metadata())?;
         Ok(request)
     };
-    Ok(tonic::transport::Server::builder()
-        .add_service(reflection.build_v1()?)
+    Ok(tonic::service::Routes::new(reflection.build_v1()?)
         .add_service(ProviderServiceServer::with_interceptor(
             provider::ProviderRpc::new(adapter.clone()),
             interceptor.clone(),
@@ -170,3 +180,5 @@ fn build_router(
             interceptor,
         )))
 }
+
+pub mod multi;

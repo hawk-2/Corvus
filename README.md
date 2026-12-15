@@ -34,30 +34,11 @@ The server binds to `127.0.0.1:50051`. It loads `.env` if present and respects `
 | `hunter` | `hunterschools` | `https://hunterschools.myschoolapp.com` | `America/New_York` |
 | `custom` | `CORVUS_INSTANCE_ID` | `CORVUS_BASE_URL` | `CORVUS_TIMEZONE` |
 
-The `hunter` profile needs an authorized school-web session and a separate random local gRPC credential. The profile works with any Blackbaud K-12 instance, not only Hunter Schools. Create the session with the bundled `corvus-login` binary; it uses the same browser handoff and [capture userscript](https://raw.githubusercontent.com/TogiFerretFerret/blackbaud-tui/main/capture.user.js) as Bromine. Install that userscript once in Tampermonkey or Violentmonkey, then run:
+### Client-owned authorization
 
-```sh
-cargo run --locked --bin corvus-login -- student@hunterschools.org
-```
+Every live RPC requires an [LMSpec authorization package](https://github.com/hawk-2/LMSpec/blob/main/docs/authorization.md) containing the configured instance ID and a Blackbaud session. The adapter builds a fresh cookie jar for each request and never loads a server-wide school session or user registry. The client acquires, stores and renews the credential. The separate login utility is a client tool. Never send refresh credentials to the adapter.
 
-Pass a full school email and the command derives the email domain for the sign-in hint. For another school, name its `myschoolapp.com` instance:
-
-```sh
-cargo run --locked --bin corvus-login -- student@stlukes.org --instance stlukes
-```
-
-`--instance` is the part before `.myschoolapp.com`; it defaults to `hunterschools`. With a bare username instead of a full email, also pass `--email-domain school.org`, or set `CORVUS_INSTANCE` and `CORVUS_EMAIL_DOMAIN`. The command opens the Blackbaud sign-in page, waits for the userscript callback on `127.0.0.1:8420`, and writes `~/.corvus/session.json` with mode 0600. Use `--no-open` to print the URL instead, `--timeout SECONDS` to change the five-minute wait, or `--session-file PATH` to choose another location.
-
-Start the server with a local gRPC credential:
-
-```sh
-export CORVUS_GRPC_TOKEN="$(openssl rand -hex 32)"
-CORVUS_PROFILE=hunter cargo run --locked --bin corvus
-```
-
-Corvus reads `CORVUS_HUNTER_SESSION` when it is set and otherwise loads the saved file. The saved file records the school instance, so Corvus contacts the same upstream you signed in to. Set `CORVUS_SESSION_FILE` to load a different path. Both processes stay on loopback. Give Kestrel only `CORVUS_GRPC_TOKEN`; the Blackbaud session stays with Corvus. Rerun `corvus-login` when the saved session expires.
-
-The `custom` profile now uses the same live upstream. It is useful when the instance is configured explicitly instead of read from the session:
+Use `CORVUS_PROFILE=hunter` for Hunter or configure another school explicitly. The server chooses the upstream host. One process handles concurrent users of that instance. This replaces the old shared bearer configuration. Old live clients must upgrade. Keep the listener on loopback and protect any remote transport with authenticated TLS.
 
 ```sh
 CORVUS_PROFILE=custom \
@@ -66,6 +47,8 @@ CORVUS_BASE_URL=https://stlukes.myschoolapp.com \
 CORVUS_TIMEZONE=America/New_York \
 cargo run --locked --bin corvus
 ```
+
+The following examples use the default synthetic fixture profile.
 
 ```sh
 grpcurl -plaintext 127.0.0.1:50051 list

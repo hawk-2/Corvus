@@ -360,6 +360,7 @@ async fn fixture_resources_round_trip_over_grpc() {
     let first_page = classroom
         .list_assignments(ListAssignmentsRequest {
             page: Some(PageRequest {
+                allow_partial_results: None,
                 page_size: Some(2),
                 page_token: None,
             }),
@@ -372,6 +373,7 @@ async fn fixture_resources_round_trip_over_grpc() {
     assert_eq!(first_page.assignments.len(), 2);
     assert!(next.is_some());
     let next_page = PageRequest {
+        allow_partial_results: None,
         page_size: Some(2),
         page_token: next,
     };
@@ -410,14 +412,17 @@ async fn fixture_resources_round_trip_over_grpc() {
     );
     for page in [
         PageRequest {
+            allow_partial_results: None,
             page_size: Some(0),
             page_token: None,
         },
         PageRequest {
+            allow_partial_results: None,
             page_size: Some(1001),
             page_token: None,
         },
         PageRequest {
+            allow_partial_results: None,
             page_size: None,
             page_token: Some("malformed".into()),
         },

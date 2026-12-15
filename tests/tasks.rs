@@ -81,6 +81,7 @@ async fn fixture_task_lifecycle_and_student_progress_over_grpc() {
     }
     let request = |page_token| ListPersonalTasksRequest {
         page: Some(PageRequest {
+            allow_partial_results: None,
             page_size: Some(1),
             page_token,
         }),

@@ -4,7 +4,10 @@ use lmspec::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::{blackbaud::models::extras::FileRow, identity::Identity};
+use crate::{
+    blackbaud::{models::extras::FileRow, session::Download},
+    identity::Identity,
+};
 
 pub fn file(identity: &Identity, row: &FileRow) -> File {
     let digest = row
@@ -21,6 +24,20 @@ pub fn file(identity: &Identity, row: &FileRow) -> File {
             .size_bytes
             .or_else(|| row.fixture_text.as_ref().map(|text| text.len() as u64)),
         sha256: digest.map(|digest| digest.to_vec()),
+    }
+}
+
+/// The record sent ahead of a file's bytes.
+pub fn downloaded(identity: &Identity, id: &str, download: &Download) -> File {
+    let digest = Sha256::digest(&download.bytes);
+    let mut metadata = identity.metadata(ResourceKind::File, id);
+    metadata.etag = Some(format!("{digest:x}"));
+    File {
+        metadata: Some(metadata),
+        filename: download.name.clone(),
+        media_type: download.media_type.clone(),
+        size_bytes: Some(download.bytes.len() as u64),
+        sha256: Some(digest.to_vec()),
     }
 }
 

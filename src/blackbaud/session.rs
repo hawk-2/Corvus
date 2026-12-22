@@ -14,6 +14,12 @@ use crate::{
     error::{Error, Result},
 };
 
+pub struct Download {
+    pub name: String,
+    pub media_type: Option<String>,
+    pub bytes: Vec<u8>,
+}
+
 #[tonic::async_trait]
 pub trait Upstream: Send + Sync {
     async fn context(&self) -> Result<Context>;
@@ -80,6 +86,33 @@ pub trait Upstream: Send + Sync {
 
     async fn files(&self) -> Result<Vec<FileRow>> {
         Err(Error::Unsupported("Files unavailable".into()))
+    }
+
+    /// One file's name and bytes.
+    async fn download(&self, id: &str) -> Result<Download> {
+        let row = self
+            .files()
+            .await?
+            .into_iter()
+            .find(|row| row.download_id.to_string() == id)
+            .ok_or(Error::NotFound)?;
+        let bytes = row
+            .fixture_text
+            .ok_or_else(|| Error::Unsupported("File bytes unavailable".into()))?
+            .into_bytes();
+        if row
+            .size_bytes
+            .is_some_and(|size| size != bytes.len() as u64)
+        {
+            return Err(Error::InvalidResponse(
+                "File size does not match file content".into(),
+            ));
+        }
+        Ok(Download {
+            name: row.friendly_file_name,
+            media_type: row.media_type,
+            bytes,
+        })
     }
 
     async fn personal_tasks(&self) -> Result<Vec<TaskRow>> {

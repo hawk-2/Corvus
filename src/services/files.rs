@@ -54,15 +54,15 @@ impl FileService for FileRpc {
     ) -> Result<Response<Self::DownloadFileStream>, Status> {
         const CHUNK_SIZE: usize = 64 * 1024;
         let request = request.into_inner();
-        let row = self.row(request.r#ref.as_ref()).await?;
-        let metadata = files::file(&self.adapter.identity, &row);
-        let bytes = row
-            .fixture_text
-            .ok_or_else(|| Status::unimplemented("File bytes unavailable"))?
-            .into_bytes();
-        if metadata.size_bytes != Some(bytes.len() as u64) {
-            return Err(Status::data_loss("File size does not match file content"));
-        }
+        let reference = request
+            .r#ref
+            .as_ref()
+            .ok_or_else(|| Status::invalid_argument("Missing file reference"))?;
+        required(&self.adapter, Some(reference), ResourceKind::File)?;
+        let id = &reference.resource_id;
+        let download = self.adapter.upstream.download(id).await?;
+        let metadata = files::downloaded(&self.adapter.identity, id, &download);
+        let bytes = download.bytes;
         if request.expected_etag.is_some()
             && request.expected_etag.as_deref()
                 != metadata.metadata.as_ref().and_then(|m| m.etag.as_deref())

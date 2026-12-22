@@ -3,13 +3,16 @@ use std::{sync::Arc, time::Duration};
 use reqwest::{
     Client, Method, StatusCode,
     cookie::Jar,
-    header::{AUTHORIZATION, HeaderMap, HeaderValue},
+    header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, LOCATION},
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde::de::DeserializeOwned;
 use url::Url;
 
 use crate::error::{Error, Result};
+
+/// The largest attached file that is passed on.
+pub(super) const MAX_FILE_BYTES: usize = 12 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct BlackbaudClient {
@@ -118,6 +121,72 @@ impl BlackbaudClient {
         )?)
     }
 
+    /// Downloads a file posted at the school's own address. The school may hand it over to
+    /// Blackbaud's file host, which is asked without the student's sign-in.
+    pub(super) async fn file(&self, address: &str) -> Result<(Option<String>, Vec<u8>)> {
+        let mut url = self
+            .base_url
+            .join(address)
+            .map_err(|_| Error::InvalidRequest("Invalid file address".into()))?;
+        let own = url.origin() == self.base_url.origin()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && (url.path().starts_with("/ftpimages/")
+                || url
+                    .path()
+                    .eq_ignore_ascii_case("/podium/UserFiles/Download.aspx"));
+        if !own && !Self::file_host(&url) {
+            return Err(Error::InvalidRequest("Not a school file address".into()));
+        }
+        let mut response = if own {
+            self.http.get(url.clone()).send().await?
+        } else {
+            Self::builder().build()?.get(url.clone()).send().await?
+        };
+        if own && response.status().is_redirection() {
+            url = response
+                .headers()
+                .get(LOCATION)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| url.join(value).ok())
+                .filter(Self::file_host)
+                .ok_or_else(|| Error::InvalidResponse("The school file moved".into()))?;
+            response = Self::builder().build()?.get(url).send().await?;
+        }
+        if response
+            .content_length()
+            .is_some_and(|size| size > MAX_FILE_BYTES as u64)
+        {
+            return Err(Error::InvalidResponse(
+                "The school file is too large".into(),
+            ));
+        }
+        let media_type = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let mut response = Self::successful(response)?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            if bytes.len() + chunk.len() > MAX_FILE_BYTES {
+                return Err(Error::InvalidResponse(
+                    "The school file is too large".into(),
+                ));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok((media_type, bytes))
+    }
+
+    fn file_host(url: &Url) -> bool {
+        url.scheme() == "https"
+            && url.port().is_none()
+            && url
+                .host_str()
+                .is_some_and(|host| host.ends_with(".myschoolcdn.com"))
+    }
+
     pub(super) async fn school_write(
         &self,
         method: Method,
@@ -160,6 +229,10 @@ impl BlackbaudClient {
     }
 
     async fn response_bytes(response: reqwest::Response) -> Result<Vec<u8>> {
+        Ok(Self::successful(response)?.bytes().await?.to_vec())
+    }
+
+    fn successful(response: reqwest::Response) -> Result<reqwest::Response> {
         match response.status() {
             StatusCode::UNAUTHORIZED => return Err(Error::Unauthenticated),
 
@@ -178,7 +251,7 @@ impl BlackbaudClient {
             _ => {}
         }
 
-        Ok(response.bytes().await?.to_vec())
+        Ok(response)
     }
 }
 

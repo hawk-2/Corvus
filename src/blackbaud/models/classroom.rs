@@ -30,6 +30,9 @@ pub struct DownloadItem {
     #[serde(deserialize_with = "required_id")]
     pub download_id: i64,
     pub friendly_file_name: String,
+    /// Set for a file known by its place in its assignment's list.
+    #[serde(skip)]
+    pub place: Option<usize>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -264,6 +267,27 @@ pub struct SchoolAnnouncement {
     pub publish_date: Option<String>,
 }
 
+/// A file as the student detail response lists it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct SchoolDownloadItem {
+    pub friendly_file_name: Option<String>,
+    pub short_description: Option<String>,
+    pub download_url: Option<String>,
+}
+
+impl SchoolDownloadItem {
+    pub fn name(&self) -> String {
+        [&self.friendly_file_name, &self.short_description]
+            .into_iter()
+            .flatten()
+            .map(|name| name.trim())
+            .find(|name| !name.is_empty())
+            .unwrap_or("Attached file")
+            .to_owned()
+    }
+}
+
 /// Shared assignment fields selected from the student detail response.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -279,4 +303,6 @@ pub struct SchoolAssignmentDetail {
     pub max_points: Option<f64>,
     #[serde(default, deserialize_with = "provider_flag")]
     pub dropbox_ind: Option<bool>,
+    #[serde(default, deserialize_with = "list_or_none")]
+    pub download_items: Vec<SchoolDownloadItem>,
 }

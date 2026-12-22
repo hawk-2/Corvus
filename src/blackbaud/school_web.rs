@@ -12,7 +12,7 @@ use crate::{
         models::{
             Context,
             classroom::{
-                AnnouncementRow, AssignmentCenter, AssignmentDetail, AssignmentGrade,
+                AnnouncementRow, AssignmentCenter, AssignmentDetail, AssignmentGrade, DownloadItem,
                 SchoolAnnouncement, SchoolAssignmentDetail, SchoolTopicItem, SchoolTopicRow,
                 SectionAssignmentRow, StudentDetail, TopicItem, TopicRow,
             },
@@ -21,7 +21,7 @@ use crate::{
                 SectionInfo,
             },
         },
-        session::Upstream,
+        session::{Download, Upstream},
     },
     error::{Error, Result},
 };
@@ -465,17 +465,7 @@ impl Upstream for SchoolWebUpstream {
             .into_iter()
             .find(|row| row.assignment_index_id.to_string() == id)
             .ok_or(Error::NotFound)?;
-        let detail: SchoolAssignmentDetail = self
-            .client
-            .get(
-                "/api/assignment2/UserAssignmentDetailsGetAllStudentData",
-                &[
-                    ("assignmentIndexId", id),
-                    ("studentUserId", &student.to_string()),
-                    ("personaId", "2"),
-                ],
-            )
-            .await?;
+        let detail = self.detail(id, student).await?;
         if detail.assignment_index_id != row.assignment_index_id {
             return Err(Error::InvalidResponse(
                 "Assignment detail ID differs from list".into(),
@@ -494,7 +484,41 @@ impl Upstream for SchoolWebUpstream {
         row.assignment_date = detail.assignment_date;
         row.max_points = detail.max_points;
         row.dropbox_ind = detail.dropbox_ind;
+        row.download_items = detail
+            .download_items
+            .iter()
+            .enumerate()
+            .map(|(place, file)| DownloadItem {
+                download_id: 0,
+                friendly_file_name: file.name(),
+                place: Some(place),
+            })
+            .collect();
         Ok(row)
+    }
+
+    /// A file is named by its assignment and its place in that assignment's list, because
+    /// Blackbaud's address for it can change.
+    async fn download(&self, id: &str) -> Result<Download> {
+        let (assignment, position) = id
+            .split_once(':')
+            .and_then(|(a, p)| Some((a.parse::<u32>().ok()?, p.parse::<usize>().ok()?)))
+            .ok_or(Error::NotFound)?;
+        let student = self.owner().await?;
+        let file = self
+            .detail(&assignment.to_string(), student)
+            .await?
+            .download_items
+            .into_iter()
+            .nth(position)
+            .ok_or(Error::NotFound)?;
+        let address = file.download_url.as_deref().ok_or(Error::NotFound)?;
+        let (media_type, bytes) = self.client.file(address).await?;
+        Ok(Download {
+            name: file.name(),
+            media_type,
+            bytes,
+        })
     }
 
     async fn student_assignments(&self) -> Result<(Vec<AssignmentDetail>, Vec<StudentDetail>)> {
@@ -557,6 +581,19 @@ impl SchoolWebUpstream {
             .user_info
             .and_then(|user| user.user_id)
             .ok_or(Error::Unauthenticated)
+    }
+
+    async fn detail(&self, id: &str, student: i64) -> Result<SchoolAssignmentDetail> {
+        self.client
+            .get(
+                "/api/assignment2/UserAssignmentDetailsGetAllStudentData",
+                &[
+                    ("assignmentIndexId", id),
+                    ("studentUserId", &student.to_string()),
+                    ("personaId", "2"),
+                ],
+            )
+            .await
     }
 
     async fn task_rows(&self, owner_id: i64) -> Result<Vec<TaskRow>> {
@@ -755,6 +792,7 @@ fn safe_html(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blackbaud::client::MAX_FILE_BYTES;
     use crate::{adapter::Adapter, config::Config, services::classroom::ClassroomRpc};
     use lmspec::classroom::v1::{
         ListAssignmentsRequest, classroom_service_server::ClassroomService,
@@ -928,6 +966,141 @@ mod tests {
             if text.body == "<p>Read <strong>chapter three</strong>.</p>")
         );
         assert_eq!(server.received_requests().await.unwrap().len(), 8);
+    }
+
+    /// One class with one assignment that has these files attached.
+    async fn school_with_files(files: serde_json::Value) -> (MockServer, SchoolWebUpstream) {
+        let server = MockServer::start().await;
+        for (route, body) in [
+            (
+                "/api/webapp/context",
+                json!({"UserInfo": {"UserId": 7}, "Groups": [
+                    {"GroupName": "Math", "SectionId": 101, "LeadSectionId": 101, "Category": "Mathematics"}
+                ]}),
+            ),
+            (
+                "/api/assignment/forsection/101/",
+                json!([{"AssignmentIndexId": 501, "AssignmentDescription": "Worksheet", "Major": 0}]),
+            ),
+            (
+                "/api/assignment2/UserAssignmentDetailsGetAllStudentData",
+                json!({"AssignmentIndexId": 501, "ShortDescription": "Worksheet", "DownloadItems": files}),
+            ),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&server)
+                .await;
+        }
+        let client = BlackbaudClient::local_mock(server.uri().parse().unwrap());
+        (server, SchoolWebUpstream::new(client))
+    }
+
+    #[tokio::test]
+    async fn attached_files_are_listed_and_downloaded_from_the_school() {
+        use crate::services::files::FileRpc;
+        use futures::StreamExt;
+        use lmspec::{
+            common::v1::content_block::Block,
+            files::v1::{
+                DownloadFileRequest, download_file_response::Payload,
+                file_service_server::FileService,
+            },
+        };
+        let (server, upstream) = school_with_files(json!([
+            {"FriendlyFileName": "Gone.pdf", "DownloadUrl": null},
+            {"FriendlyFileName": "Limits.pdf", "DownloadUrl": "/ftpimages/602/download/download_1.pdf"}
+        ]))
+        .await;
+        let bytes = vec![7_u8; 100_000];
+        Mock::given(method("GET"))
+            .and(path("/ftpimages/602/download/download_1.pdf"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(bytes.clone(), "application/pdf"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let config = Config::new("files-test", "https://example.invalid", "America/New_York");
+        let adapter = Adapter::new(config.unwrap(), Arc::new(upstream)).unwrap();
+        let assignment = ClassroomRpc::new(adapter.clone())
+            .get_assignment(Request::new(lmspec::classroom::v1::GetAssignmentRequest {
+                r#ref: Some(
+                    adapter
+                        .identity
+                        .reference(lmspec::common::v1::ResourceKind::Assignment, 501),
+                ),
+            }))
+            .await
+            .unwrap()
+            .into_inner()
+            .assignment
+            .unwrap();
+        let files: Vec<_> = assignment
+            .instructions
+            .unwrap()
+            .blocks
+            .into_iter()
+            .filter_map(|block| match block.block {
+                Some(Block::File(file)) => Some(file),
+                _ => None,
+            })
+            .collect();
+        let names: Vec<_> = files.iter().map(|file| file.filename.as_str()).collect();
+        assert_eq!(names, ["Gone.pdf", "Limits.pdf"]);
+        let download = |file: &lmspec::common::v1::FileReference| {
+            Request::new(DownloadFileRequest {
+                r#ref: file.r#ref.clone(),
+                ..Default::default()
+            })
+        };
+        let rpc = FileRpc::new(adapter);
+        assert!(rpc.download_file(download(&files[0])).await.is_err());
+        let mut stream = rpc
+            .download_file(download(&files[1]))
+            .await
+            .unwrap()
+            .into_inner();
+        let mut received = Vec::new();
+        while let Some(message) = stream.next().await {
+            if let Some(Payload::Chunk(chunk)) = message.unwrap().payload {
+                received.extend(chunk.data);
+            }
+        }
+        assert_eq!(received, bytes);
+    }
+
+    #[tokio::test]
+    async fn files_outside_the_schools_file_folders_are_refused() {
+        let elsewhere = MockServer::start().await;
+        let (server, upstream) = school_with_files(json!([
+            {"FriendlyFileName": "a", "DownloadUrl": format!("{}/ftpimages/1/a.pdf", elsewhere.uri())},
+            {"FriendlyFileName": "b", "DownloadUrl": "/api/webapp/context"},
+            {"FriendlyFileName": "c", "DownloadUrl": "/ftpimages/../api/webapp/context"},
+            {"FriendlyFileName": "d", "DownloadUrl": "/ftpimages/moved.pdf"},
+            {"FriendlyFileName": "e", "DownloadUrl": "/ftpimages/huge.pdf"}
+        ]))
+        .await;
+        Mock::given(path("/ftpimages/moved.pdf"))
+            .respond_with(
+                ResponseTemplate::new(302)
+                    .insert_header("location", format!("{}/a.pdf", elsewhere.uri()).as_str()),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(path("/ftpimages/huge.pdf"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![0; MAX_FILE_BYTES + 1]))
+            .mount(&server)
+            .await;
+        for position in 0..5 {
+            assert!(
+                upstream.download(&format!("501:{position}")).await.is_err(),
+                "{position}"
+            );
+        }
+        for id in ["501:9", "501", "x:1", "501:-1"] {
+            assert!(matches!(upstream.download(id).await, Err(Error::NotFound)));
+        }
+        assert!(elsewhere.received_requests().await.unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -94,3 +94,12 @@ pub(super) fn provider_flag<'de, D: Deserializer<'de>>(d: D) -> Result<Option<bo
         _ => None,
     })
 }
+
+/// Blackbaud sends null for an empty list in some replies.
+fn list_or_none<'de, D, T>(deserializer: D) -> std::result::Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
+}

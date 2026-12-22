@@ -36,12 +36,16 @@ pub fn assignment(identity: &Identity, row: AssignmentDetail, tz: Tz) -> Result<
     };
     let mut instructions = html(row.long_description.as_deref());
     for download in row.download_items {
+        let id = match download.place {
+            Some(place) => format!("{}:{place}", row.assignment_index_id),
+            None => download.download_id.to_string(),
+        };
         instructions
             .get_or_insert_default()
             .blocks
             .push(ContentBlock {
                 block: Some(Block::File(FileReference {
-                    r#ref: Some(identity.reference(Kind::File, download.download_id)),
+                    r#ref: Some(identity.reference(Kind::File, id)),
                     filename: download.friendly_file_name,
                     ..Default::default()
                 })),

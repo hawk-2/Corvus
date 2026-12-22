@@ -29,6 +29,7 @@ enum Domain {
     ProgressWrites,
     Grades,
     Files,
+    Downloads,
     Unsupported,
 }
 
@@ -151,7 +152,7 @@ const SERVICES: &[(&str, &[Method])] = &[
         "lmspec.files.v1.FileService",
         &[
             Method::read("GetFile", Domain::Files, &[]),
-            Method::read("DownloadFile", Domain::Files, &[]),
+            Method::read("DownloadFile", Domain::Downloads, &[]),
             Method::unsupported("UploadFile"),
         ],
     ),
@@ -281,6 +282,7 @@ impl ProviderService for ProviderRpc {
                     Domain::ProgressWrites => fixture.is_some_and(|f| f.classroom) || school_web,
                     Domain::Grades => fixture.is_some_and(|f| f.grades) || school_web,
                     Domain::Files => fixture.is_some_and(|f| f.files),
+                    Domain::Downloads => fixture.is_some_and(|f| f.files) || school_web,
                     Domain::Unsupported => false,
                 };
                 let support = match (available, domain) {

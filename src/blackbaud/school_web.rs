@@ -1,5 +1,6 @@
 use super::tasks::{CenterTaskRow, NewTask, TaskPatch, TaskRow};
 use chrono::{DateTime, Timelike, Utc};
+use futures::{StreamExt, TryStreamExt, stream};
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::json;
@@ -24,6 +25,17 @@ use crate::{
     },
     error::{Error, Result},
 };
+
+/// How many requests one list sends to Blackbaud at a time.
+const AT_ONCE: usize = 4;
+
+/// Runs requests side by side and keeps their results in the order given.
+async fn side_by_side<T>(
+    requests: impl IntoIterator<Item: Future<Output = Result<T>>>,
+) -> Result<Vec<T>> {
+    let requests: Vec<_> = requests.into_iter().collect();
+    stream::iter(requests).buffered(AT_ONCE).try_collect().await
+}
 
 /// Read-only school web routes for an externally authorized transport.
 pub struct SchoolWebUpstream {
@@ -248,36 +260,36 @@ impl Upstream for SchoolWebUpstream {
 
     async fn section_info(&self) -> Result<Vec<SectionInfo>> {
         let context = self.context().await?;
-        let mut details = Vec::new();
-        for section_id in Self::lead_sections(&context) {
-            let rows: Vec<SchoolSectionInfo> = self
-                .client
-                .get(
-                    "/api/datadirect/SectionInfoView/",
-                    &[
-                        ("format", "json"),
-                        ("sectionId", &section_id.to_string()),
-                        ("associationId", "1"),
-                    ],
-                )
-                .await?;
-            if let Some(row) = rows.into_iter().next() {
-                details.push(SectionInfo {
+        let details = side_by_side(Self::lead_sections(&context).into_iter().map(
+            async |section_id| {
+                let rows: Vec<SchoolSectionInfo> = self
+                    .client
+                    .get(
+                        "/api/datadirect/SectionInfoView/",
+                        &[
+                            ("format", "json"),
+                            ("sectionId", &section_id.to_string()),
+                            ("associationId", "1"),
+                        ],
+                    )
+                    .await?;
+                Ok(rows.into_iter().next().map(|row| SectionInfo {
                     section_id,
                     identifier: row.identifier.map(|value| safe_title(&value)),
                     room: row.room.map(|value| safe_title(&value)),
                     description: None,
-                });
-            }
-        }
-        Ok(details)
+                }))
+            },
+        ))
+        .await?;
+        Ok(details.into_iter().flatten().collect())
     }
 
     async fn terms(&self) -> Result<Vec<MarkingPeriod>> {
         let context = self.context().await?;
         let mut terms = Vec::new();
-        for section in Self::lead_sections(&context) {
-            for period in self.marking_periods(section).await? {
+        for (section, periods) in self.periods(Self::lead_sections(&context)).await? {
+            for period in periods {
                 if let Some(name) = period
                     .marking_period_description
                     .filter(|name| !name.trim().is_empty())
@@ -305,44 +317,49 @@ impl Upstream for SchoolWebUpstream {
         let mut seen = BTreeSet::new();
         let mut accessed = false;
         let mut denied = false;
-        for section in Self::lead_sections(&context) {
-            let section_param = section.to_string();
-            if section_id.is_some_and(|id| id != section_param) {
-                continue;
+        let sections = Self::lead_sections(&context)
+            .into_iter()
+            .filter(|section| section_id.is_none_or(|id| id == section.to_string()));
+        let periods = self.periods(sections).await?;
+        let gradebooks: Vec<_> = periods
+            .iter()
+            .flat_map(|(section, periods)| periods.iter().map(|p| (*section, p.marking_period_id)))
+            .collect();
+        let student = &student;
+        let results = side_by_side(gradebooks.into_iter().map(async |(section, period)| {
+            let response: Result<Vec<GradebookAssignment>> = self
+                .client
+                .get(
+                    "/api/gradebook/AssignmentPerformanceStudent",
+                    &[
+                        ("sectionId", &section.to_string()),
+                        ("markingPeriodId", &period.to_string()),
+                        ("studentId", student),
+                    ],
+                )
+                .await;
+            match response {
+                Ok(rows) => Ok((section, Some(rows))),
+                Err(Error::PermissionDenied) => Ok((section, None)),
+                Err(error) => Err(error),
             }
-            for period in self.marking_periods(section).await? {
-                let response = self
-                    .client
-                    .get(
-                        "/api/gradebook/AssignmentPerformanceStudent",
-                        &[
-                            ("sectionId", &section_param),
-                            ("markingPeriodId", &period.marking_period_id.to_string()),
-                            ("studentId", &student),
-                        ],
-                    )
-                    .await;
-                let rows: Vec<GradebookAssignment> = match response {
-                    Ok(rows) => {
-                        accessed = true;
-                        rows
-                    }
-                    Err(Error::PermissionDenied) => {
-                        denied = true;
-                        continue;
-                    }
-                    Err(error) => return Err(error),
-                };
-                for row in rows {
-                    if !seen.insert(row.assignment_index_id) {
-                        return Err(Error::InvalidResponse(
-                            "Duplicate gradebook assignment index".into(),
-                        ));
-                    }
-                    let mut grade = row.with_context(student_id, section);
-                    grade.comment = grade.comment.map(|comment| safe_html(&comment));
-                    grades.push(grade);
+        }))
+        .await?;
+        for (section, rows) in results {
+            let Some(rows) = rows else {
+                denied = true;
+                continue;
+            };
+            accessed = true;
+            for row in rows {
+                if !seen.insert(row.assignment_index_id) {
+                    return Err(Error::InvalidResponse(
+                        "Duplicate gradebook assignment index".into(),
+                    ));
                 }
+                let mut grade = row.with_context(student_id, section);
+                grade.comment = grade.comment.map(|comment| safe_html(&comment));
+                grades.push(grade);
             }
         }
         if denied && !accessed {
@@ -353,28 +370,25 @@ impl Upstream for SchoolWebUpstream {
 
     async fn topics(&self) -> Result<Vec<TopicRow>> {
         let context = self.context().await?;
-        let mut topics = Vec::new();
-        for section_id in Self::lead_sections(&context) {
-            topics.extend(
-                self.section_topics(section_id)
-                    .await?
-                    .into_iter()
-                    .map(|row| TopicRow {
-                        topic_id: row.topic_id,
-                        topic_index_id: row.topic_index_id,
-                        section_id,
-                        name: safe_title(&row.name),
-                        publish_date: row.publish_date,
-                        parent_topic_index_id: None,
-                    }),
-            );
-        }
-        Ok(topics)
+        let topics = side_by_side(Self::lead_sections(&context).into_iter().map(
+            async |section_id| {
+                let rows = self.section_topics(section_id).await?;
+                Ok(rows.into_iter().map(move |row| TopicRow {
+                    topic_id: row.topic_id,
+                    topic_index_id: row.topic_index_id,
+                    section_id,
+                    name: safe_title(&row.name),
+                    publish_date: row.publish_date,
+                    parent_topic_index_id: None,
+                }))
+            },
+        ))
+        .await?;
+        Ok(topics.into_iter().flatten().collect())
     }
 
     async fn topic_items(&self) -> Result<Vec<TopicItem>> {
-        let mut items = Vec::new();
-        for topic in self.topics().await? {
+        let items = side_by_side(self.topics().await?.into_iter().map(async |topic| {
             let index = topic.topic_index_id.to_string();
             let rows: Vec<SchoolTopicItem> = self
                 .client
@@ -383,7 +397,7 @@ impl Upstream for SchoolWebUpstream {
                     &[("format", "json"), ("index_id", &index), ("id", &index)],
                 )
                 .await?;
-            items.extend(rows.into_iter().filter_map(|row| {
+            Ok(rows.into_iter().filter_map(move |row| {
                 let content_id = row.content_index_id.filter(|id| *id > 0)?;
                 Some(TopicItem {
                     content_id,
@@ -396,39 +410,42 @@ impl Upstream for SchoolWebUpstream {
                     url: None,
                     download_id: None,
                 })
-            }));
-        }
-        Ok(items)
+            }))
+        }))
+        .await?;
+        Ok(items.into_iter().flatten().collect())
     }
 
     async fn announcements(&self) -> Result<Vec<AnnouncementRow>> {
         let context = self.context().await?;
-        let mut announcements = Vec::new();
-        for section_id in Self::lead_sections(&context) {
-            let rows: Vec<SchoolAnnouncement> = self
-                .client
-                .get(
-                    &format!("/api/announcement/forsection/{section_id}/"),
-                    &[
-                        ("format", "json"),
-                        ("editMode", "false"),
-                        ("active", "true"),
-                        ("future", "false"),
-                        ("expired", "false"),
-                        ("contextLabelId", "2"),
-                    ],
-                )
-                .await?;
-            announcements.extend(rows.into_iter().map(|row| AnnouncementRow {
-                announcement_id: row.id,
-                section_id,
-                name: safe_title(&row.name),
-                description: row.description.map(|value| safe_html(&value)),
-                publish_date: row.publish_date,
-                author_id: None,
-            }));
-        }
-        Ok(announcements)
+        let announcements = side_by_side(Self::lead_sections(&context).into_iter().map(
+            async |section_id| {
+                let rows: Vec<SchoolAnnouncement> = self
+                    .client
+                    .get(
+                        &format!("/api/announcement/forsection/{section_id}/"),
+                        &[
+                            ("format", "json"),
+                            ("editMode", "false"),
+                            ("active", "true"),
+                            ("future", "false"),
+                            ("expired", "false"),
+                            ("contextLabelId", "2"),
+                        ],
+                    )
+                    .await?;
+                Ok(rows.into_iter().map(move |row| AnnouncementRow {
+                    announcement_id: row.id,
+                    section_id,
+                    name: safe_title(&row.name),
+                    description: row.description.map(|value| safe_html(&value)),
+                    publish_date: row.publish_date,
+                    author_id: None,
+                }))
+            },
+        ))
+        .await?;
+        Ok(announcements.into_iter().flatten().collect())
     }
 
     async fn assignments(&self) -> Result<Vec<AssignmentDetail>> {
@@ -487,18 +504,15 @@ impl Upstream for SchoolWebUpstream {
             .as_ref()
             .and_then(|user| user.user_id)
             .ok_or(Error::Unauthenticated)?;
-        let assignments = self.section_assignments(context).await?;
+        let center = self.client.get::<AssignmentCenter>(
+            "/api/assignment2/StudentAssignmentCenterGet",
+            &[("displayByDueDate", "true")],
+        );
+        let (assignments, center) = futures::try_join!(self.section_assignments(context), center)?;
         let visible: BTreeSet<_> = assignments
             .iter()
             .map(|row| row.assignment_index_id)
             .collect();
-        let center: AssignmentCenter = self
-            .client
-            .get(
-                "/api/assignment2/StudentAssignmentCenterGet",
-                &[("displayByDueDate", "true")],
-            )
-            .await?;
         let mut seen = BTreeSet::new();
         let mut students = Vec::new();
         for (bucket, rows) in center.buckets() {
@@ -599,6 +613,18 @@ impl SchoolWebUpstream {
             .await
     }
 
+    async fn periods(
+        &self,
+        sections: impl IntoIterator<Item = i64>,
+    ) -> Result<Vec<(i64, Vec<GradebookPeriod>)>> {
+        side_by_side(
+            sections
+                .into_iter()
+                .map(async |section| Ok((section, self.marking_periods(section).await?))),
+        )
+        .await
+    }
+
     async fn marking_periods(&self, section: i64) -> Result<Vec<GradebookPeriod>> {
         self.client
             .get(
@@ -631,7 +657,7 @@ impl SchoolWebUpstream {
         let sections = Self::lead_sections(&context);
         let mut assignments = Vec::new();
         let mut seen = BTreeSet::new();
-        for section in sections {
+        let rows = side_by_side(sections.into_iter().map(async |section| {
             let rows: Vec<SectionAssignmentRow> = self
                 .client
                 .get(
@@ -639,6 +665,10 @@ impl SchoolWebUpstream {
                     &[("format", "json"), ("dateSort", "1"), ("personaId", "2")],
                 )
                 .await?;
+            Ok((section, rows))
+        }))
+        .await?;
+        for (section, rows) in rows {
             for row in rows {
                 if !seen.insert(row.assignment_index_id) {
                     return Err(Error::InvalidResponse("Duplicate assignment index".into()));
@@ -736,6 +766,56 @@ mod tests {
         Mock, MockServer, ResponseTemplate,
         matchers::{method, path, query_param},
     };
+
+    /// A school with eight classes whose every answer takes a moment.
+    async fn slow_school(delay: std::time::Duration) -> (MockServer, SchoolWebUpstream) {
+        use wiremock::matchers::path_regex;
+        let server = MockServer::start().await;
+        let groups: Vec<_> = (101..109)
+            .map(|id| json!({"GroupName": "Class", "SectionId": id, "LeadSectionId": id, "Category": "Classes"}))
+            .collect();
+        let slow = |body| {
+            ResponseTemplate::new(200)
+                .set_delay(delay)
+                .set_body_json(body)
+        };
+        let context = json!({"UserInfo": {"UserId": 7}, "Groups": groups});
+        for (route, body) in [
+            ("^/api/webapp/context$", context),
+            ("^/api/assignment2/StudentAssignmentCenterGet$", json!({})),
+        ] {
+            Mock::given(method("GET"))
+                .and(path_regex(route))
+                .respond_with(slow(body))
+                .mount(&server)
+                .await;
+        }
+        Mock::given(method("GET"))
+            .and(path_regex("^/api/assignment/forsection/"))
+            .respond_with(move |request: &wiremock::Request| {
+                let section = request.url.path().split('/').nth(4).unwrap();
+                ResponseTemplate::new(200)
+                    .set_delay(delay)
+                    .set_body_json(json!([
+                        {"AssignmentIndexId": section, "AssignmentDescription": "Read", "Major": 0}
+                    ]))
+            })
+            .mount(&server)
+            .await;
+        let client = BlackbaudClient::local_mock(server.uri().parse().unwrap());
+        (server, SchoolWebUpstream::new(client))
+    }
+
+    #[tokio::test]
+    async fn classes_are_read_side_by_side_and_stay_in_order() {
+        let (_server, upstream) = slow_school(std::time::Duration::from_millis(100)).await;
+        let started = std::time::Instant::now();
+        let rows = upstream.assignments().await.unwrap();
+        // One at a time, nine requests would take at least 900 ms.
+        assert!(started.elapsed().as_millis() < 700);
+        let ids: Vec<_> = rows.iter().map(|row| row.assignment_index_id).collect();
+        assert_eq!(ids, (101..109).collect::<Vec<_>>());
+    }
 
     #[tokio::test]
     async fn lists_assignments_via_school_web_routes_and_maps_lmspec_refs() {

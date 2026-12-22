@@ -60,13 +60,13 @@ impl AcademicRpc {
     }
 
     async fn sections(&self) -> Result<Vec<Section>, Status> {
-        let details = match self.adapter.upstream.section_info().await {
+        let (details, groups) = futures::join!(self.adapter.upstream.section_info(), self.groups());
+        let details = match details {
             Ok(details) => details,
             Err(crate::error::Error::Unsupported(_)) => Vec::new(),
             Err(error) => return Err(error.into()),
         };
-        self.groups()
-            .await?
+        groups?
             .iter()
             .map(|group| {
                 let mut section = academic::section(&self.adapter.identity, group)?;

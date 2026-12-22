@@ -79,14 +79,14 @@ pub fn student_assignment(
 ) -> StudentAssignment {
     let detail = row.assignment_grade.as_ref();
     let status = detail.and_then(|d| d.assignment_status_type).or({
-        // Bromine observes stale statuses in these center buckets.
-        if matches!(
-            row.center_bucket.as_deref(),
-            Some("DueToday" | "Missing" | "Overdue")
-        ) {
-            None
-        } else {
-            row.center_status
+        // Bromine observes stale statuses in these center buckets. Completed is the exception:
+        // only the student sets it, so it counts unless the teacher marked the work missing.
+        match row.center_bucket.as_deref() {
+            Some("DueToday" | "Overdue") => row
+                .center_status
+                .filter(|status| *status == 1 && detail.and_then(|d| d.missing_ind) != Some(true)),
+            Some("Missing") => None,
+            _ => row.center_status,
         }
     });
     let progress = match status {

@@ -113,3 +113,40 @@ async fn stale_missing_and_graded_only_status_do_not_supply_progress() {
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
 }
+
+#[test]
+fn work_the_student_marked_complete_counts_when_due_today_or_overdue() {
+    let adapter = Adapter::new(
+        Config::fixture(),
+        Arc::new(FixtureUpstream::from_json(include_str!("../fixtures/context.json")).unwrap()),
+    )
+    .unwrap();
+    let progress = |bucket: &str, status: i64, missing: bool| {
+        let row = serde_json::from_value(serde_json::json!({
+            "StudentUserId": 7,
+            "AssignmentIndexId": 501,
+            "AssignmentGrade": {"MissingInd": missing},
+            "CenterStatus": status,
+            "CenterBucket": bucket,
+        }))
+        .unwrap();
+        corvus::mapping::classroom::student_assignment(
+            &adapter.identity,
+            &row,
+            None,
+            false,
+            chrono_tz::America::New_York,
+        )
+        .progress
+    };
+    let completed = ProgressStatus::Completed as i32;
+    let unspecified = ProgressStatus::Unspecified as i32;
+    for bucket in ["DueToday", "Overdue", "DueTomorrow"] {
+        assert_eq!(progress(bucket, 1, false), completed, "{bucket}");
+    }
+    // Stale values, and anything the teacher flagged, still say nothing.
+    assert_eq!(progress("DueToday", 0, false), unspecified);
+    assert_eq!(progress("Overdue", -1, false), unspecified);
+    assert_eq!(progress("Overdue", 1, true), unspecified);
+    assert_eq!(progress("Missing", 1, false), unspecified);
+}

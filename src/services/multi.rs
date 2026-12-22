@@ -22,7 +22,14 @@ fn for_call(
         let auth =
             lmspec::authorization::decode(raw).ok_or_else(|| anyhow::anyhow!("Invalid package"))?;
         anyhow::ensure!(auth.instance_id == config.instance_id, "Wrong instance");
-        auth.credential
+        match auth.credential {
+            Some(Credential::Profiled(p)) => Some(match p.profile.as_str() {
+                "org.lmspec.fixture.v1" if fixture => Credential::FixtureSubject(p.value),
+                "com.blackbaud.session.v1" if !fixture => Credential::BlackbaudSession(p.value),
+                _ => anyhow::bail!("Unsupported credential profile"),
+            }),
+            legacy => legacy,
+        }
     } else {
         None
     };

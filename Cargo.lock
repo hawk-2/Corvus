@@ -1024,7 +1024,7 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 [[package]]
 name = "lmspec"
 version = "0.1.0"
-source = "git+https://github.com/hawk-2/LMSpec.git?branch=main#a336dd01656bcec4c4ee06fabede312ddabb8718"
+source = "git+https://github.com/hawk-2/LMSpec.git?branch=main#e5577c415663b7d9e9146d706dfb03a1e4e85fc3"
 dependencies = [
  "base64 0.22.1",
  "prost",

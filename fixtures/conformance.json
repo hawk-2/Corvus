@@ -1,0 +1,19 @@
+{
+  "sections": {"count": 3, "checks": [{"id":"101","path":"title","value":"Alice"}]},
+  "assignments": {"count": 4},
+  "student_assignments": {"count": 6, "checks": [
+    {"id":"501:7","path":"missing","value":false},
+    {"id":"501:7","path":"progress","value":"PROGRESS_STATUS_COMPLETED"},
+    {"id":"501:8","path":"effective_due_at","value":"2026-11-03T14:00:00Z"},
+    {"id":"501:8","path":"missing","value":true},
+    {"id":"502:8","path":"missing","value":null},
+    {"id":"502:8","path":"exempt","value":true},
+    {"id":"501:7","path":"effective_due_at","value":"2026-11-02T14:00:00Z"}
+  ]},
+  "submissions": {"count":2, "checks":[{"id":"601","path":"status","value":"SUBMISSION_STATUS_SUBMITTED"}]},
+  "grades": {"count":3, "checks":[
+    {"id":"502:8","path":"value","value":null},
+    {"id":"503:7","path":"value.points","value":{"maximum":15}},
+    {"id":"501:7","path":"value.points.earned","value":12}
+  ]}
+}

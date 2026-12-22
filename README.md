@@ -19,7 +19,7 @@ The table shows fixture coverage. The Hunter profile also supports live current-
 
 ## Build and run
 
-Install Rust with Edition 2024 support, Cargo, Git, and the [Buf CLI](https://buf.build/docs/cli/). The first build resolves the locked Rust dependencies and LMSpec’s Buf dependency. The fixture server itself needs only loopback networking.
+Install Rust with Edition 2024 support, Cargo and Git. LMSpec ships a compiled descriptor. The fixture server itself needs only loopback networking.
 
 ```sh
 cargo build --locked
@@ -71,3 +71,9 @@ Tests use synthetic fixtures, local HTTP mocks, and an ephemeral loopback gRPC s
 ## License
 
 [MIT](LICENSE) © 2026 Hawk². Corvus is an independent project and is unaffiliated with Blackbaud.
+
+## LMSpec 1.1
+
+The live adapter accepts only the configured instance and the Blackbaud session profile `com.blackbaud.session.v1` or legacy field 2. Synthetic mode accepts `org.lmspec.fixture.v1` or legacy field 4. A subject never selects a live endpoint. The fixture advertises student-read.v1. Live capabilities depend on the upstream permissions and do not claim fixture coverage.
+
+To check a running fixture, follow the locked LMSpec revision’s binding setup and run `../LMSpec/lmspec-conformance --expect fixtures/conformance.json` here. CI performs this check on loopback without school credentials.

@@ -183,6 +183,7 @@
       {
         "AssignmentIndexId": 501,
         "StudentUserId": 8,
+        "DateDue": "2026-11-03T14:00:00Z",
         "AssignmentGrade": {
           "AssignmentStatusType": 2,
           "MissingInd": 1

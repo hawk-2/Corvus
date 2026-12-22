@@ -194,11 +194,20 @@ impl ProviderService for ProviderRpc {
                 version: env!("CARGO_PKG_VERSION").into(),
                 protocol_versions: vec![ProtocolVersion {
                     major: 1,
-                    minor: 0,
+                    minor: 1,
                     patch: 0,
                 }],
+                conformance_profiles: if self
+                    .adapter
+                    .upstream
+                    .fixture_domains()
+                    .is_some_and(|f| f.classroom)
+                {
+                    vec!["core.v1".into(), "student-read.v1".into()]
+                } else {
+                    vec!["core.v1".into()]
+                },
                 implementation_url: Some("https://github.com/hawk-2/Corvus".into()),
-                ..Default::default()
             }),
         }))
     }

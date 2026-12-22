@@ -16,17 +16,24 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Install Buf
-        env:
-          BUF_VERSION: '1.76.0'
-        run: |
-          mkdir -p "$RUNNER_TEMP/corvus-bin"
-          curl --fail --silent --show-error --location \
-            "https://github.com/bufbuild/buf/releases/download/v${BUF_VERSION}/buf-Linux-x86_64" \
-            --output "$RUNNER_TEMP/corvus-bin/buf"
-          chmod +x "$RUNNER_TEMP/corvus-bin/buf"
-          echo "$RUNNER_TEMP/corvus-bin" >> "$GITHUB_PATH"
       - run: cargo fmt --all -- --check
       - run: cargo check --locked
       - run: cargo test --locked
       - run: cargo clippy --all-targets --all-features --locked -- -D warnings
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check the synthetic adapter with the locked LMSpec client
+        run: |
+          revision=$(sed -n 's/^source = "git+https:\/\/github.com\/hawk-2\/LMSpec.git.*#\([0-9a-f]*\)"/\1/p' Cargo.lock)
+          test "${#revision}" -eq 40
+          git clone https://github.com/hawk-2/LMSpec.git "$RUNNER_TEMP/spec"
+          git -C "$RUNNER_TEMP/spec" checkout --detach "$revision"
+          python -m venv "$RUNNER_TEMP/spec/.venv"
+          "$RUNNER_TEMP/spec/.venv/bin/pip" install -r "$RUNNER_TEMP/spec/bindings/requirements.txt"
+          "$RUNNER_TEMP/spec/.venv/bin/python" "$RUNNER_TEMP/spec/bindings/generate.py"
+          cargo build --locked --bin corvus
+          CORVUS_PROFILE=fixture target/debug/corvus &
+          pid=$!
+          trap 'kill "$pid"' EXIT
+          "$RUNNER_TEMP/spec/lmspec-conformance" --expect fixtures/conformance.json
